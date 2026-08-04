@@ -52,6 +52,10 @@ type Config struct {
 	// annotations from CAPI Cluster resources to ArgoCD secrets.
 	EnableAutoAnnotationCopy bool
 
+	// EnableCapiClusterName uses the CAPI Cluster's name instead of the
+	// kubeconfig context name for the ArgoCD cluster name field.
+	EnableCapiClusterName bool
+
 	// ExecProviderConfig is written to the ArgoCD secret of every cluster
 	// labelled auth-mode.capi-to-argocd=exec, in place of the kubeconfig
 	// credentials. When nil, clusters carrying that label are not synced.
@@ -83,6 +87,7 @@ func LoadConfigFromEnv() (Config, error) {
 	ns, _ := strconv.ParseBool(os.Getenv("ENABLE_NAMESPACED_NAMES"))
 	al, _ := strconv.ParseBool(os.Getenv("ENABLE_AUTO_LABEL_COPY"))
 	aa, _ := strconv.ParseBool(os.Getenv("ENABLE_AUTO_ANNOTATION_COPY"))
+	cn, _ := strconv.ParseBool(os.Getenv("ENABLE_CAPI_CLUSTER_NAME"))
 
 	execCfg, err := parseExecProviderConfig(os.Getenv("ARGOCD_EXEC_PROVIDER_CONFIG"))
 	if err != nil {
@@ -96,6 +101,7 @@ func LoadConfigFromEnv() (Config, error) {
 		EnableNamespacedNames:    ns,
 		EnableAutoLabelCopy:      al,
 		EnableAutoAnnotationCopy: aa,
+		EnableCapiClusterName:    cn,
 		ExecProviderConfig:       execCfg,
 	}, nil
 }
