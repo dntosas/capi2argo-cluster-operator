@@ -3,7 +3,9 @@ package controllers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"time"
@@ -48,10 +50,21 @@ type Config struct {
 	// EnableAutoAnnotationCopy enables automatic copying of all non-system
 	// annotations from CAPI Cluster resources to ArgoCD secrets.
 	EnableAutoAnnotationCopy bool
+
+	// ExecProviderConfig is written to the ArgoCD secret of every cluster
+	// labelled auth-mode.capi-to-argocd=exec, in place of the kubeconfig
+	// credentials. Nil disables exec auth.
+	ExecProviderConfig *ArgoExecProviderConfig
 }
 
+// Sentinel errors for exec provider configuration.
+var (
+	ErrInvalidExecProviderConfig = errors.New("invalid exec provider config")
+	ErrExecProviderNotConfigured = errors.New("cluster requests exec auth but no exec provider config is set")
+)
+
 // LoadConfigFromEnv builds a Config from environment variables with sensible defaults.
-func LoadConfigFromEnv() Config {
+func LoadConfigFromEnv() (Config, error) {
 	argoNS := os.Getenv("ARGOCD_NAMESPACE")
 	if argoNS == "" {
 		argoNS = "argocd"
@@ -62,6 +75,11 @@ func LoadConfigFromEnv() Config {
 	al, _ := strconv.ParseBool(os.Getenv("ENABLE_AUTO_LABEL_COPY"))
 	aa, _ := strconv.ParseBool(os.Getenv("ENABLE_AUTO_ANNOTATION_COPY"))
 
+	execCfg, err := parseExecProviderConfig(os.Getenv("ARGOCD_EXEC_PROVIDER_CONFIG"))
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		ArgoNamespace:            argoNS,
 		AllowedNamespaces:        parseNamespaceList(os.Getenv("ALLOWED_NAMESPACES")),
@@ -69,7 +87,32 @@ func LoadConfigFromEnv() Config {
 		EnableNamespacedNames:    ns,
 		EnableAutoLabelCopy:      al,
 		EnableAutoAnnotationCopy: aa,
+		ExecProviderConfig:       execCfg,
+	}, nil
+}
+
+// parseExecProviderConfig decodes the JSON exec provider config. An empty or
+// "{}" input returns nil (exec auth disabled). Unknown fields are rejected so
+// a typo fails at startup instead of producing a broken ArgoCD secret.
+func parseExecProviderConfig(raw string) (*ArgoExecProviderConfig, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "{}" || raw == "null" {
+		return nil, nil //nolint:nilnil // nil config means exec auth is disabled.
 	}
+
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+
+	var c ArgoExecProviderConfig
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidExecProviderConfig, err)
+	}
+
+	if c.Command == "" || c.APIVersion == "" {
+		return nil, fmt.Errorf("%w: command and apiVersion are required", ErrInvalidExecProviderConfig)
+	}
+
+	return &c, nil
 }
 
 // parseNamespaceList splits a comma-separated namespace string into a cleaned slice.

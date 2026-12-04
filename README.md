@@ -97,6 +97,7 @@ CACO is configured through environment variables (set via Helm values):
 | `ENABLE_NAMESPACED_NAMES` | `namespacedNamesEnabled` | `false` | Prepend cluster namespace to ArgoCD secret names to avoid collisions |
 | `ENABLE_AUTO_LABEL_COPY` | *(via `extraEnvVars`)* | `false` | Automatically copy all non-system labels from CAPI Cluster to ArgoCD secret |
 | `ENABLE_AUTO_ANNOTATION_COPY` | `autoAnnotationCopyEnabled` | `false` | Automatically copy all non-system annotations from CAPI Cluster to ArgoCD secret |
+| `ARGOCD_EXEC_PROVIDER_CONFIG` | `execProviderConfig` | `""` (disabled) | JSON ArgoCD `execProviderConfig` used for clusters labelled `auth-mode.capi-to-argocd: exec` |
 
 ### CLI Flags
 
@@ -243,6 +244,50 @@ This copies every annotation from the Cluster resource to the ArgoCD secret, exc
 - `cluster.x-k8s.io/*` (CAPI internal annotations)
 - `capi-to-argocd/*` (controller internal annotations)
 - `kubectl.kubernetes.io/*` (kubectl bookkeeping annotations)
+
+### Exec Provider Authentication
+
+By default the ArgoCD secret carries the credentials found in the CAPI kubeconfig, usually the cluster admin client certificate. A cluster can opt out of that, so ArgoCD authenticates with an identity of its own, for example a projected ServiceAccount token that the workload cluster trusts through OIDC.
+
+Configure the exec provider once:
+
+```yaml
+# values.yaml
+execProviderConfig:
+  command: /bin/sh
+  args:
+    - -c
+    - |
+      printf '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"%s"}}' \
+        "$(cat /var/run/secrets/argocd/token)"
+  apiVersion: client.authentication.k8s.io/v1
+```
+
+Then label each `Cluster` that should use it:
+
+```yaml
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: Cluster
+metadata:
+  name: my-cluster
+  labels:
+    auth-mode.capi-to-argocd: exec
+```
+
+The resulting ArgoCD secret keeps the CA from the kubeconfig and replaces the credentials:
+
+```json
+{
+  "tlsClientConfig": { "caData": "<base64-ca>" },
+  "execProviderConfig": {
+    "command": "/bin/sh",
+    "args": ["-c", "..."],
+    "apiVersion": "client.authentication.k8s.io/v1"
+  }
+}
+```
+
+The command runs inside the ArgoCD application controller and server pods, so it must exist in the ArgoCD image. Removing the label switches the cluster back to the kubeconfig credentials on the next sync. A cluster labelled `exec` while `execProviderConfig` is empty keeps the kubeconfig credentials and an error is logged. An invalid `execProviderConfig` stops the operator at startup.
 
 ### Namespaced Names
 

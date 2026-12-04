@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
@@ -228,6 +229,7 @@ func TestBuildAutoLabelCopy(t *testing.T) {
 				"capi-to-argocd/owned":                "true",
 				"take-along-label.capi-to-argocd.foo": "",
 				"ignore-cluster.capi-to-argocd":       "",
+				"auth-mode.capi-to-argocd":            "exec",
 				"my.domain.com/environment":           "prod",
 			},
 			map[string]string{
@@ -709,6 +711,87 @@ func TestConvertToSecretWithoutAnnotations(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, s)
 	assert.Nil(t, s.Annotations)
+}
+
+func TestBuildArgoConfig(t *testing.T) {
+	t.Parallel()
+
+	capiCluster := NewCapiCluster("test", "test")
+	require.NoError(t, capiCluster.Unmarshal(MockCapiSecret(true, true, true, "test-kubeconfig", "test")))
+
+	execCfg := &ArgoExecProviderConfig{
+		Command:    "/bin/sh",
+		Args:       []string{"-c", "cat /var/run/token"},
+		APIVersion: "client.authentication.k8s.io/v1",
+	}
+
+	clusterWithAuthMode := func(mode string) *clusterv1.Cluster {
+		c := &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test", Labels: map[string]string{}}}
+		if mode != "" {
+			c.Labels[clusterAuthModeKey] = mode
+		}
+
+		return c
+	}
+
+	tests := []struct {
+		testName     string
+		cluster      *clusterv1.Cluster
+		execCfg      *ArgoExecProviderConfig
+		expectedExec bool
+	}{
+		{"no auth mode label uses kubeconfig credentials", clusterWithAuthMode(""), execCfg, false},
+		{"exec label with exec provider config uses exec", clusterWithAuthMode(AuthModeExec), execCfg, true},
+		{"exec label without exec provider config falls back to kubeconfig", clusterWithAuthMode(AuthModeExec), nil, false},
+		{"unknown auth mode uses kubeconfig credentials", clusterWithAuthMode("kubeconfig"), execCfg, false},
+		{"nil cluster uses kubeconfig credentials", nil, execCfg, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.testName, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := &Config{ArgoNamespace: "argocd", ExecProviderConfig: tt.execCfg}
+			got := buildArgoConfig(capiCluster, tt.cluster, cfg)
+
+			require.NotNil(t, got.TLSClientConfig)
+			assert.Equal(t, capiCluster.KubeConfig.Clusters[0].Cluster.CaData, *got.TLSClientConfig.CaData)
+
+			if tt.expectedExec {
+				assert.Equal(t, execCfg, got.ExecProviderConfig)
+				assert.Nil(t, got.BearerToken)
+				assert.Nil(t, got.TLSClientConfig.CertData)
+				assert.Nil(t, got.TLSClientConfig.KeyData)
+			} else {
+				assert.Nil(t, got.ExecProviderConfig)
+				assert.Equal(t, capiCluster.KubeConfig.Users[0].User.Token, got.BearerToken)
+			}
+		})
+	}
+}
+
+func TestConvertToSecretWithExecProvider(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Config{ArgoNamespace: "argocd"}
+	ca := "Y2E="
+
+	a := MockArgoCluster(true, cfg)
+	a.ClusterConfig = ArgoConfig{
+		TLSClientConfig: &ArgoTLS{CaData: &ca},
+		ExecProviderConfig: &ArgoExecProviderConfig{
+			Command:    "/bin/sh",
+			Args:       []string{"-c", "cat /var/run/token"},
+			APIVersion: "client.authentication.k8s.io/v1",
+		},
+	}
+
+	s, err := a.ConvertToSecret()
+	require.NoError(t, err)
+
+	assert.JSONEq(t,
+		`{"tlsClientConfig":{"caData":"Y2E="},"execProviderConfig":{"command":"/bin/sh","args":["-c","cat /var/run/token"],"apiVersion":"client.authentication.k8s.io/v1"}}`,
+		string(s.Data["config"]))
 }
 
 func TestSentinelErrors(t *testing.T) {

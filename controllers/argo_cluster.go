@@ -19,6 +19,12 @@ const (
 	clusterTakenFromClusterKey = "taken-from-cluster-label.capi-to-argocd."
 	clusterIgnoreKey           = "ignore-cluster.capi-to-argocd"
 
+	// clusterAuthModeKey selects how ArgoCD authenticates to the cluster.
+	clusterAuthModeKey = "auth-mode.capi-to-argocd"
+	// AuthModeExec makes ArgoCD authenticate through Config.ExecProviderConfig
+	// instead of the credentials found in the CAPI kubeconfig.
+	AuthModeExec = "exec"
+
 	// Annotation sync constants.
 	annotationTakeAlongKey        = "take-along-annotation.capi-to-argocd."
 	annotationTakenFromClusterKey = "taken-from-cluster-annotation.capi-to-argocd."
@@ -45,8 +51,18 @@ type ArgoCluster struct {
 
 // ArgoConfig represents Argo Cluster.JSON.config.
 type ArgoConfig struct {
-	TLSClientConfig *ArgoTLS `json:"tlsClientConfig,omitempty"`
-	BearerToken     *string  `json:"bearerToken,omitempty"`
+	TLSClientConfig    *ArgoTLS                `json:"tlsClientConfig,omitempty"`
+	BearerToken        *string                 `json:"bearerToken,omitempty"`
+	ExecProviderConfig *ArgoExecProviderConfig `json:"execProviderConfig,omitempty"`
+}
+
+// ArgoExecProviderConfig represents Argo Cluster.JSON.config.execProviderConfig.
+type ArgoExecProviderConfig struct {
+	Command     string            `json:"command,omitempty"`
+	Args        []string          `json:"args,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	APIVersion  string            `json:"apiVersion,omitempty"`
+	InstallHint string            `json:"installHint,omitempty"`
 }
 
 // ArgoTLS represents Argo Cluster.JSON.config.tlsClientConfig.
@@ -89,15 +105,47 @@ func NewArgoCluster(c *CapiCluster, s *corev1.Secret, cluster *clusterv1.Cluster
 		},
 		TakeAlongLabels:      takeAlongLabels,
 		TakeAlongAnnotations: takeAlongAnnotations,
-		ClusterConfig: ArgoConfig{
-			BearerToken: c.KubeConfig.Users[0].User.Token,
-			TLSClientConfig: &ArgoTLS{
-				CaData:   &c.KubeConfig.Clusters[0].Cluster.CaData,
-				CertData: c.KubeConfig.Users[0].User.CertData,
-				KeyData:  c.KubeConfig.Users[0].User.KeyData,
-			},
-		},
+		ClusterConfig:        buildArgoConfig(c, cluster, cfg),
 	}, nil
+}
+
+// buildArgoConfig returns the ArgoCD connection config for a cluster. Clusters
+// labelled with clusterAuthModeKey=exec get the CA from the kubeconfig and the
+// configured exec provider, without any credential copied from the kubeconfig.
+// Every other cluster gets the kubeconfig credentials.
+func buildArgoConfig(c *CapiCluster, cluster *clusterv1.Cluster, cfg *Config) ArgoConfig {
+	caData := c.KubeConfig.Clusters[0].Cluster.CaData
+
+	if clusterAuthMode(cluster) == AuthModeExec {
+		if cfg.ExecProviderConfig != nil {
+			return ArgoConfig{
+				TLSClientConfig:    &ArgoTLS{CaData: &caData},
+				ExecProviderConfig: cfg.ExecProviderConfig,
+			}
+		}
+
+		ctrl.Log.WithName("argoCluster").Error(ErrExecProviderNotConfigured,
+			"falling back to kubeconfig credentials", "cluster", cluster.Name, "namespace", cluster.Namespace)
+	}
+
+	return ArgoConfig{
+		BearerToken: c.KubeConfig.Users[0].User.Token,
+		TLSClientConfig: &ArgoTLS{
+			CaData:   &caData,
+			CertData: c.KubeConfig.Users[0].User.CertData,
+			KeyData:  c.KubeConfig.Users[0].User.KeyData,
+		},
+	}
+}
+
+// clusterAuthMode returns the value of the clusterAuthModeKey label, or an
+// empty string when the cluster or the label is missing.
+func clusterAuthMode(cluster *clusterv1.Cluster) string {
+	if cluster == nil {
+		return ""
+	}
+
+	return cluster.Labels[clusterAuthModeKey]
 }
 
 // extractTakeAlongLabel returns the take-along label key from a cluster resource.
@@ -134,7 +182,8 @@ func validateClusterIgnoreLabel(cluster *clusterv1.Cluster) bool {
 // - cluster.x-k8s.io/* labels (CAPI internal labels)
 // - capi-to-argocd/* labels (controller internal labels)
 // - take-along-label.capi-to-argocd.* labels (take-along markers)
-// - ignore-cluster.capi-to-argocd label (ignore marker).
+// - ignore-cluster.capi-to-argocd label (ignore marker)
+// - auth-mode.capi-to-argocd label (auth mode selector).
 func buildAutoLabelCopy(clusterLabels map[string]string) map[string]string {
 	copyLabels := make(map[string]string)
 
@@ -143,7 +192,8 @@ func buildAutoLabelCopy(clusterLabels map[string]string) map[string]string {
 			strings.HasPrefix(key, "cluster.x-k8s.io/") ||
 			strings.HasPrefix(key, "capi-to-argocd/") ||
 			strings.HasPrefix(key, clusterTakeAlongKey) ||
-			key == clusterIgnoreKey {
+			key == clusterIgnoreKey ||
+			key == clusterAuthModeKey {
 			continue
 		}
 

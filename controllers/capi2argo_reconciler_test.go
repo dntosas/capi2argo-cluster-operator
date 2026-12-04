@@ -187,6 +187,54 @@ func TestParseNamespaceList(t *testing.T) {
 	}
 }
 
+func TestParseExecProviderConfig(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		input       string
+		expected    *ArgoExecProviderConfig
+		expectedErr bool
+	}{
+		{"empty string disables exec auth", "", nil, false},
+		{"empty object disables exec auth", " {} ", nil, false},
+		{"null disables exec auth", "null", nil, false},
+		{
+			"valid config",
+			`{"command":"/bin/sh","args":["-c","cat /t"],"env":{"A":"b"},"apiVersion":"client.authentication.k8s.io/v1","installHint":"none"}`,
+			&ArgoExecProviderConfig{
+				Command:     "/bin/sh",
+				Args:        []string{"-c", "cat /t"},
+				Env:         map[string]string{"A": "b"},
+				APIVersion:  "client.authentication.k8s.io/v1",
+				InstallHint: "none",
+			},
+			false,
+		},
+		{"invalid JSON", `{"command":`, nil, true},
+		{"unknown field", `{"command":"x","apiVersion":"v1","comand":"y"}`, nil, true},
+		{"missing command", `{"apiVersion":"client.authentication.k8s.io/v1"}`, nil, true},
+		{"missing apiVersion", `{"command":"/bin/sh"}`, nil, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := parseExecProviderConfig(tt.input)
+			if tt.expectedErr {
+				assert.ErrorIs(t, err, ErrInvalidExecProviderConfig)
+				assert.Nil(t, got)
+
+				return
+			}
+
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
 func TestIsNamespaceAllowed(t *testing.T) {
 	t.Parallel()
 
