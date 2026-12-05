@@ -30,12 +30,19 @@ Capi-2-Argo Cluster Operator (CACO) converts ClusterAPI Cluster credentials into
 | allowedNamespaces | string | `""` |  |
 | argoCDNamespace | string | `"argocd"` |  |
 | args | list | `[]` |  |
+| autoAnnotationCopyEnabled | bool | `false` |  |
 | capiClusterNameEnabled | bool | `false` | Name the ArgoCD cluster after the CAPI Cluster instead of the cluster name found in its kubeconfig |
 | command | list | `[]` |  |
 | commonAnnotations | object | `{}` |  |
 | commonLabels | object | `{}` |  |
 | containerPorts.http | int | `9443` |  |
-| containerSecurityContext | object | `{}` |  |
+| containerSecurityContext.allowPrivilegeEscalation | bool | `false` |  |
+| containerSecurityContext.capabilities.drop[0] | string | `"ALL"` |  |
+| containerSecurityContext.privileged | bool | `false` |  |
+| containerSecurityContext.readOnlyRootFilesystem | bool | `true` |  |
+| containerSecurityContext.runAsNonRoot | bool | `true` |  |
+| containerSecurityContext.runAsUser | int | `1001` |  |
+| containerSecurityContext.seccompProfile.type | string | `"RuntimeDefault"` |  |
 | debugMode | bool | `false` |  |
 | dryRun | bool | `false` |  |
 | execProviderConfig | object | `{}` | ArgoCD execProviderConfig for clusters labelled `auth-mode.capi-to-argocd: exec` |
@@ -77,6 +84,9 @@ Capi-2-Argo Cluster Operator (CACO) converts ClusterAPI Cluster credentials into
 | metrics.serviceMonitor.selector | object | `{}` |  |
 | nameOverride | string | `""` |  |
 | namespacedNamesEnabled | bool | `false` |  |
+| networkPolicy.egress | list | `[]` |  |
+| networkPolicy.enabled | bool | `false` |  |
+| networkPolicy.ingress | list | `[]` |  |
 | nodeAffinityPreset.key | string | `""` |  |
 | nodeAffinityPreset.type | string | `""` |  |
 | nodeAffinityPreset.values | list | `[]` |  |
@@ -84,7 +94,8 @@ Capi-2-Argo Cluster Operator (CACO) converts ClusterAPI Cluster credentials into
 | podAffinityPreset | string | `""` |  |
 | podAnnotations | object | `{}` |  |
 | podAntiAffinityPreset | string | `"soft"` |  |
-| podDisruptionBudget | object | `{}` |  |
+| podDisruptionBudget.enabled | bool | `false` |  |
+| podDisruptionBudget.minAvailable | int | `1` |  |
 | podLabels | object | `{}` |  |
 | podSecurityContext.enabled | bool | `true` |  |
 | podSecurityContext.fsGroup | int | `1001` |  |

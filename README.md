@@ -413,6 +413,14 @@ make docker-build-dev   # Build dev Docker image
 make helm-deploy-dev    # Deploy to current cluster via Helm
 ```
 
+## Releasing
+
+CACO follows [Semantic Versioning](https://semver.org). The application and the Helm chart are released in lockstep: tag `vX.Y.Z` ships chart `X.Y.Z`, whose `appVersion` and default `image.tag` point at the same release.
+
+Releases are cut automatically. A pull request merged into `main` with a `release:patch`, `release:minor` or `release:major` label bumps the chart and image version on `main`, tags it, publishes the binaries and the image, and then publishes the chart. Maintainers can also run the `Cut Release` workflow by hand and choose the bump.
+
+Breaking changes are marked with a `!` in the commit subject and listed under "Breaking changes" in the release notes.
+
 ## Contributing
 
 Contributions are welcome! Feel free to open issues or pull requests.
