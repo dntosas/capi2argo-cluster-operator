@@ -9,6 +9,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -18,6 +19,12 @@ const (
 	clusterTakeAlongKey        = "take-along-label.capi-to-argocd."
 	clusterTakenFromClusterKey = "taken-from-cluster-label.capi-to-argocd."
 	clusterIgnoreKey           = "ignore-cluster.capi-to-argocd"
+
+	// clusterAuthModeKey selects how ArgoCD authenticates to the cluster.
+	clusterAuthModeKey = "auth-mode.capi-to-argocd"
+	// AuthModeExec makes ArgoCD authenticate through Config.ExecProviderConfig
+	// instead of the credentials found in the CAPI kubeconfig.
+	AuthModeExec = "exec"
 
 	// Annotation sync constants.
 	annotationTakeAlongKey        = "take-along-annotation.capi-to-argocd."
@@ -45,8 +52,24 @@ type ArgoCluster struct {
 
 // ArgoConfig represents Argo Cluster.JSON.config.
 type ArgoConfig struct {
-	TLSClientConfig *ArgoTLS `json:"tlsClientConfig,omitempty"`
-	BearerToken     *string  `json:"bearerToken,omitempty"`
+	TLSClientConfig    *ArgoTLS                `json:"tlsClientConfig,omitempty"`
+	BearerToken        *string                 `json:"bearerToken,omitempty"`
+	ExecProviderConfig *ArgoExecProviderConfig `json:"execProviderConfig,omitempty"`
+}
+
+// ArgoExecProviderConfig represents Argo Cluster.JSON.config.execProviderConfig.
+type ArgoExecProviderConfig struct {
+	Command     string            `json:"command,omitempty"`
+	Args        []string          `json:"args,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	APIVersion  string            `json:"apiVersion,omitempty"`
+	InstallHint string            `json:"installHint,omitempty"`
+
+	// ProvideClusterInfo passes the server URL and CA of the cluster to the
+	// command in KUBERNETES_EXEC_INFO, and Config is handed to it as cluster
+	// config. ArgoCD supports both since 3.5; older versions ignore them.
+	ProvideClusterInfo bool                  `json:"provideClusterInfo,omitempty"`
+	Config             *runtime.RawExtension `json:"config,omitempty"`
 }
 
 // ArgoTLS represents Argo Cluster.JSON.config.tlsClientConfig.
@@ -79,6 +102,11 @@ func NewArgoCluster(c *CapiCluster, s *corev1.Secret, cluster *clusterv1.Cluster
 		}
 	}
 
+	clusterConfig, err := buildArgoConfig(c, cluster, cfg)
+	if err != nil {
+		return nil, err
+	}
+
 	return &ArgoCluster{
 		NamespacedName: BuildNamespacedName(s.ObjectMeta.Name, s.ObjectMeta.Namespace, cfg),
 		ClusterName:    BuildClusterName(c.KubeConfig.Clusters[0].Name, s.ObjectMeta.Namespace, cfg),
@@ -89,15 +117,57 @@ func NewArgoCluster(c *CapiCluster, s *corev1.Secret, cluster *clusterv1.Cluster
 		},
 		TakeAlongLabels:      takeAlongLabels,
 		TakeAlongAnnotations: takeAlongAnnotations,
-		ClusterConfig: ArgoConfig{
+		ClusterConfig:        clusterConfig,
+	}, nil
+}
+
+// buildArgoConfig returns the ArgoCD connection config for a cluster. Clusters
+// labelled with clusterAuthModeKey=exec get the CA from the kubeconfig and the
+// configured exec provider, without any credential copied from the kubeconfig.
+// Clusters without the label get the kubeconfig credentials.
+//
+// A cluster that carries the label never gets the kubeconfig credentials: when
+// the value is not a known auth mode, or no exec provider is configured, an
+// error is returned so that nothing is written for that cluster.
+func buildArgoConfig(c *CapiCluster, cluster *clusterv1.Cluster, cfg *Config) (ArgoConfig, error) {
+	caData := c.KubeConfig.Clusters[0].Cluster.CaData
+
+	mode, labelled := clusterAuthMode(cluster)
+	if !labelled {
+		return ArgoConfig{
 			BearerToken: c.KubeConfig.Users[0].User.Token,
 			TLSClientConfig: &ArgoTLS{
-				CaData:   &c.KubeConfig.Clusters[0].Cluster.CaData,
+				CaData:   &caData,
 				CertData: c.KubeConfig.Users[0].User.CertData,
 				KeyData:  c.KubeConfig.Users[0].User.KeyData,
 			},
-		},
+		}, nil
+	}
+
+	if mode != AuthModeExec {
+		return ArgoConfig{}, fmt.Errorf("%w %q in label %s, supported: %q", ErrUnknownAuthMode, mode, clusterAuthModeKey, AuthModeExec)
+	}
+
+	if cfg.ExecProviderConfig == nil {
+		return ArgoConfig{}, ErrExecProviderNotConfigured
+	}
+
+	return ArgoConfig{
+		TLSClientConfig:    &ArgoTLS{CaData: &caData},
+		ExecProviderConfig: cfg.ExecProviderConfig,
 	}, nil
+}
+
+// clusterAuthMode returns the value of the clusterAuthModeKey label and
+// whether the cluster carries that label at all.
+func clusterAuthMode(cluster *clusterv1.Cluster) (string, bool) {
+	if cluster == nil {
+		return "", false
+	}
+
+	mode, labelled := cluster.Labels[clusterAuthModeKey]
+
+	return mode, labelled
 }
 
 // extractTakeAlongLabel returns the take-along label key from a cluster resource.
@@ -134,7 +204,8 @@ func validateClusterIgnoreLabel(cluster *clusterv1.Cluster) bool {
 // - cluster.x-k8s.io/* labels (CAPI internal labels)
 // - capi-to-argocd/* labels (controller internal labels)
 // - take-along-label.capi-to-argocd.* labels (take-along markers)
-// - ignore-cluster.capi-to-argocd label (ignore marker).
+// - ignore-cluster.capi-to-argocd label (ignore marker)
+// - auth-mode.capi-to-argocd label (auth mode selector).
 func buildAutoLabelCopy(clusterLabels map[string]string) map[string]string {
 	copyLabels := make(map[string]string)
 
@@ -143,7 +214,8 @@ func buildAutoLabelCopy(clusterLabels map[string]string) map[string]string {
 			strings.HasPrefix(key, "cluster.x-k8s.io/") ||
 			strings.HasPrefix(key, "capi-to-argocd/") ||
 			strings.HasPrefix(key, clusterTakeAlongKey) ||
-			key == clusterIgnoreKey {
+			key == clusterIgnoreKey ||
+			key == clusterAuthModeKey {
 			continue
 		}
 

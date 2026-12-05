@@ -108,6 +108,10 @@ spec:
             - name: ENABLE_AUTO_ANNOTATION_COPY
               value: {{ .Values.autoAnnotationCopyEnabled | squote }}
             {{- end }}
+            {{- if .Values.execProviderConfig }}
+            - name: ARGOCD_EXEC_PROVIDER_CONFIG
+              value: {{ toJson .Values.execProviderConfig | quote }}
+            {{- end }}
             {{- if .Values.extraEnvVars }}
             {{- include "common.tplvalues.render" (dict "value" .Values.extraEnvVars "context" $) | nindent 12 }}
             {{- end }}

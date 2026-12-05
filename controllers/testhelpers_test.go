@@ -6,8 +6,67 @@ import (
 	"os"
 
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+// MockClusterCRD returns a minimal CAPI Cluster CRD, enough for the test API
+// server to store Cluster objects so that Reconcile gets past the Cluster lookup.
+func MockClusterCRD() *apiextensionsv1.CustomResourceDefinition {
+	preserveUnknownFields := true
+
+	return &apiextensionsv1.CustomResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "clusters.cluster.x-k8s.io"},
+		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
+			Group: "cluster.x-k8s.io",
+			Names: apiextensionsv1.CustomResourceDefinitionNames{
+				Plural:   "clusters",
+				Singular: "cluster",
+				Kind:     "Cluster",
+				ListKind: "ClusterList",
+			},
+			Scope: apiextensionsv1.NamespaceScoped,
+			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{
+				Name:    "v1beta1",
+				Served:  true,
+				Storage: true,
+				Schema: &apiextensionsv1.CustomResourceValidation{
+					OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{
+						Type:                   "object",
+						XPreserveUnknownFields: &preserveUnknownFields,
+					},
+				},
+			}},
+		},
+	}
+}
+
+// MockCapiCertSecret returns a valid CAPI secret for clusterName whose
+// kubeconfig authenticates with a client certificate and key.
+func MockCapiCertSecret(clusterName string, namespace string) *corev1.Secret {
+	kubeConfig, err := os.ReadFile("../tests/capi-kubeconfig.yaml")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	return &corev1.Secret{
+		TypeMeta: metav1.TypeMeta{
+			Kind:       "Secret",
+			APIVersion: "v1",
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      clusterName + "-kubeconfig",
+			Namespace: namespace,
+			Labels: map[string]string{
+				"cluster.x-k8s.io/cluster-name": clusterName,
+			},
+		},
+		Data: map[string][]byte{
+			"value": kubeConfig,
+		},
+		Type: CapiClusterSecretType,
+	}
+}
 
 // MockCapiKubeConfig returns a base64-encoded string that
 // represents a valid KubeConfig definition.

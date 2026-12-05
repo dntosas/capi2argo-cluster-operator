@@ -97,6 +97,7 @@ CACO is configured through environment variables (set via Helm values):
 | `ENABLE_NAMESPACED_NAMES` | `namespacedNamesEnabled` | `false` | Prepend cluster namespace to ArgoCD secret names to avoid collisions |
 | `ENABLE_AUTO_LABEL_COPY` | *(via `extraEnvVars`)* | `false` | Automatically copy all non-system labels from CAPI Cluster to ArgoCD secret |
 | `ENABLE_AUTO_ANNOTATION_COPY` | `autoAnnotationCopyEnabled` | `false` | Automatically copy all non-system annotations from CAPI Cluster to ArgoCD secret |
+| `ARGOCD_EXEC_PROVIDER_CONFIG` | `execProviderConfig` | `""` (disabled) | JSON ArgoCD `execProviderConfig` used for clusters labelled `auth-mode.capi-to-argocd: exec` |
 
 ### CLI Flags
 
@@ -243,6 +244,59 @@ This copies every annotation from the Cluster resource to the ArgoCD secret, exc
 - `cluster.x-k8s.io/*` (CAPI internal annotations)
 - `capi-to-argocd/*` (controller internal annotations)
 - `kubectl.kubernetes.io/*` (kubectl bookkeeping annotations)
+
+### Exec Provider Authentication
+
+By default the ArgoCD secret carries the credentials found in the CAPI kubeconfig, usually the cluster admin client certificate. A cluster can opt out of that, so ArgoCD authenticates with an identity of its own, for example a projected ServiceAccount token that the workload cluster trusts through OIDC.
+
+Configure the exec provider once:
+
+```yaml
+# values.yaml
+execProviderConfig:
+  command: /bin/sh
+  args:
+    - -c
+    - |
+      printf '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"%s"}}' \
+        "$(cat /var/run/secrets/argocd/token)"
+  apiVersion: client.authentication.k8s.io/v1
+```
+
+`execProviderConfig` takes the fields of ArgoCD's own `execProviderConfig`: `command`, `args`, `env`, `apiVersion` and `installHint`, plus `provideClusterInfo` and `config` on ArgoCD 3.5 or later. `command` and `apiVersion` are required, and `apiVersion` must be `client.authentication.k8s.io/v1` or `client.authentication.k8s.io/v1beta1`.
+
+Then label each `Cluster` that should use it:
+
+```yaml
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: Cluster
+metadata:
+  name: my-cluster
+  labels:
+    auth-mode.capi-to-argocd: exec
+```
+
+The resulting ArgoCD secret keeps the CA from the kubeconfig and replaces the credentials:
+
+```json
+{
+  "tlsClientConfig": { "caData": "<base64-ca>" },
+  "execProviderConfig": {
+    "command": "/bin/sh",
+    "args": ["-c", "..."],
+    "apiVersion": "client.authentication.k8s.io/v1"
+  }
+}
+```
+
+The command runs inside the ArgoCD application controller and server pods, so it must exist in the ArgoCD image. Removing the label switches the cluster back to the kubeconfig credentials on the next sync. An invalid `execProviderConfig` stops the operator at startup.
+
+A cluster that carries the label never gets the kubeconfig credentials. If `execProviderConfig` is empty, or the label value is anything other than `exec`, syncing that cluster fails with an error: an existing ArgoCD secret is left as it is and no new one is created.
+
+Two things to keep in mind when deciding what the command returns:
+
+- The same command runs for every cluster labelled `exec`. With a setup like the example above, ArgoCD presents the same token to each of their API servers. If the workload clusters trust the same issuer and audience, a token received by one cluster is valid on the others until it expires. Keep token lifetimes short and use a separate audience per cluster where you can. On ArgoCD 3.5 or later, `provideClusterInfo: true` passes the server URL of the cluster to the command, so it can pick a token for that cluster.
+- The server URL and CA in the ArgoCD secret come from the `<cluster>-kubeconfig` secret. Anyone who can create a `Cluster` and its kubeconfig secret in a namespace the operator watches, and set the label, chooses where ArgoCD sends that token. Use `ALLOWED_NAMESPACES` to limit the operator to namespaces where that is acceptable.
 
 ### Namespaced Names
 
