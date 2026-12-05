@@ -28,6 +28,8 @@ autoAnnotationCopyEnabled: false
 #   command: /bin/sh
 #   args: ["-c", "my-credential-script"]
 #   apiVersion: client.authentication.k8s.io/v1
+
+# -- ArgoCD execProviderConfig for clusters labelled `auth-mode.capi-to-argocd: exec`
 execProviderConfig: {}
 
 dryRun: false

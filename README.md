@@ -293,6 +293,11 @@ The command runs inside the ArgoCD application controller and server pods, so it
 
 A cluster that carries the label never gets the kubeconfig credentials. If `execProviderConfig` is empty, or the label value is anything other than `exec`, syncing that cluster fails with an error: an existing ArgoCD secret is left as it is and no new one is created.
 
+Two things to keep in mind when deciding what the command returns:
+
+- The same command runs for every cluster labelled `exec`. With a setup like the example above, ArgoCD presents the same token to each of their API servers. If the workload clusters trust the same issuer and audience, a token received by one cluster is valid on the others until it expires. Keep token lifetimes short and use a separate audience per cluster where you can. On ArgoCD 3.5 or later, `provideClusterInfo: true` passes the server URL of the cluster to the command, so it can pick a token for that cluster.
+- The server URL and CA in the ArgoCD secret come from the `<cluster>-kubeconfig` secret. Anyone who can create a `Cluster` and its kubeconfig secret in a namespace the operator watches, and set the label, chooses where ArgoCD sends that token. Use `ALLOWED_NAMESPACES` to limit the operator to namespaces where that is acceptable.
+
 ### Namespaced Names
 
 When managing clusters across multiple namespaces, name collisions can occur (e.g., two namespaces both have a cluster named `prod`). Enable namespaced names to prepend the namespace:
