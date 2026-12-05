@@ -30,6 +30,7 @@ Capi-2-Argo Cluster Operator (CACO) converts ClusterAPI Cluster credentials into
 | allowedNamespaces | string | `""` |  |
 | argoCDNamespace | string | `"argocd"` |  |
 | args | list | `[]` |  |
+| capiClusterNameEnabled | bool | `false` | Name the ArgoCD cluster after the CAPI Cluster instead of the cluster name found in its kubeconfig |
 | command | list | `[]` |  |
 | commonAnnotations | object | `{}` |  |
 | commonLabels | object | `{}` |  |

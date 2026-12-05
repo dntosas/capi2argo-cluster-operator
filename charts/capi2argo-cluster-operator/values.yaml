@@ -20,6 +20,8 @@ argoCDNamespace: "argocd"
 namespacedNamesEnabled: false
 garbageCollectionEnabled: true
 autoAnnotationCopyEnabled: false
+# -- Name the ArgoCD cluster after the CAPI Cluster instead of the cluster name found in its kubeconfig
+capiClusterNameEnabled: false
 # ArgoCD execProviderConfig written to the secret of every cluster labelled
 # auth-mode.capi-to-argocd=exec, in place of the kubeconfig credentials.
 # When empty, clusters carrying that label are not synced.

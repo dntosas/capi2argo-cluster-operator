@@ -108,6 +108,10 @@ spec:
             - name: ENABLE_AUTO_ANNOTATION_COPY
               value: {{ .Values.autoAnnotationCopyEnabled | squote }}
             {{- end }}
+            {{- if .Values.capiClusterNameEnabled }}
+            - name: ENABLE_CAPI_CLUSTER_NAME
+              value: {{ .Values.capiClusterNameEnabled | squote }}
+            {{- end }}
             {{- if .Values.execProviderConfig }}
             - name: ARGOCD_EXEC_PROVIDER_CONFIG
               value: {{ toJson .Values.execProviderConfig | quote }}
