@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/yaml"
 )
@@ -43,6 +44,7 @@ func TestUnmarshal(t *testing.T) {
 		},
 		{"test type with wrong secret.Data[key]", MockCapiSecret(defaultValidMock, defaultValidType, !defaultValidKey, defaultName, defaultNamespace), ErrWrongSecretKey, nil},
 		{"test type with wrong secret.Type", MockCapiSecret(defaultValidMock, !defaultValidType, defaultValidKey, defaultName, defaultNamespace), ErrWrongSecretType, nil},
+		{"test type with an invalid kubeconfig", MockCapiSecret(!defaultValidMock, defaultValidType, defaultValidKey, defaultName, defaultNamespace), ErrInvalidKubeConfig, nil},
 		{"test Rancher secret (Opaque type) with valid fields", MockRancherSecret(defaultValidMock, defaultValidKey, defaultName, defaultNamespace), nil,
 			map[string]string{
 				"Kind":        "Config",
@@ -137,6 +139,8 @@ func TestValidateCapiSecret(t *testing.T) {
 		{"test type with wrong secret.Type", MockCapiSecret(defaultValidMock, !defaultValidType, defaultValidKey, defaultName, defaultNamespace), ErrWrongSecretType},
 		{"test Rancher secret (Opaque type) with valid fields", MockRancherSecret(defaultValidMock, defaultValidKey, defaultName, defaultNamespace), nil},
 		{"test Rancher secret (Opaque type) with wrong secret.Data[key]", MockRancherSecret(defaultValidMock, !defaultValidKey, defaultName, defaultNamespace), ErrWrongSecretKey},
+		{"test Opaque secret without labels", mockOpaqueSecret(nil), ErrWrongSecretType},
+		{"test Opaque secret without the cluster name label", mockOpaqueSecret(map[string]string{"app": "tester"}), ErrWrongSecretType},
 	}
 	for _, tt := range tests {
 		t.Run(tt.testName, func(t *testing.T) {
@@ -150,6 +154,16 @@ func TestValidateCapiSecret(t *testing.T) {
 				assert.NoError(t, err)
 			}
 		})
+	}
+}
+
+// mockOpaqueSecret returns an Opaque secret that holds a kubeconfig key and
+// carries only the given labels.
+func mockOpaqueSecret(labels map[string]string) *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: defaultName, Namespace: defaultNamespace, Labels: labels},
+		Type:       corev1.SecretTypeOpaque,
+		Data:       map[string][]byte{"value": []byte("tester")},
 	}
 }
 

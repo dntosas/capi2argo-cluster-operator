@@ -465,6 +465,116 @@ func TestReconcileRenamesArgoClusterWhenCapiClusterNameIsEnabled(t *testing.T) {
 	assert.Equal(t, "workload", env.argoClusterName(t, "cluster-workload"))
 }
 
+// argoSecretExists reports whether the ArgoCD secret of the cluster is present.
+func (e *reconcileEnv) argoSecretExists(t *testing.T) bool {
+	t.Helper()
+
+	var secret corev1.Secret
+
+	key := types.NamespacedName{Name: "cluster-" + reconcileEnvClusterName, Namespace: e.argoNamespace}
+
+	err := e.client.Get(context.Background(), key, &secret)
+	if apierrors.IsNotFound(err) {
+		return false
+	}
+
+	require.NoError(t, err)
+
+	return true
+}
+
+func (e *reconcileEnv) deleteCapiSecret(t *testing.T) {
+	t.Helper()
+
+	require.NoError(t, e.client.Delete(context.Background(), MockCapiCertSecret(reconcileEnvClusterName, e.capiNamespace)))
+}
+
+func TestReconcileGarbageCollectsArgoSecretOfDeletedCapiSecret(t *testing.T) {
+	t.Parallel()
+
+	env := newReconcileEnv(t, "gc-enabled", nil)
+	cfg := Config{EnableGarbageCollection: true}
+
+	require.NoError(t, env.reconcileWith(cfg))
+	require.True(t, env.argoSecretExists(t))
+
+	env.deleteCapiSecret(t)
+
+	require.NoError(t, env.reconcileWith(cfg))
+	assert.False(t, env.argoSecretExists(t))
+
+	// Nothing is left to delete; reconciling again is not an error.
+	require.NoError(t, env.reconcileWith(cfg))
+}
+
+func TestReconcileKeepsArgoSecretOfDeletedCapiSecretWithoutGarbageCollection(t *testing.T) {
+	t.Parallel()
+
+	env := newReconcileEnv(t, "gc-disabled", nil)
+
+	require.NoError(t, env.reconcileWith(Config{}))
+	require.True(t, env.argoSecretExists(t))
+
+	env.deleteCapiSecret(t)
+
+	require.NoError(t, env.reconcileWith(Config{}))
+	assert.True(t, env.argoSecretExists(t))
+}
+
+func TestSyncMetadataMap(t *testing.T) {
+	t.Parallel()
+
+	const prefix = "taken-from."
+
+	tests := []struct {
+		testName        string
+		existing        map[string]string
+		desired         map[string]string
+		expected        map[string]string
+		expectedChanged bool
+	}{
+		{
+			"adds missing entries",
+			map[string]string{"own": "kept"},
+			map[string]string{"env": "prod", prefix + "env": ""},
+			map[string]string{"own": "kept", "env": "prod", prefix + "env": ""},
+			true,
+		},
+		{
+			"updates entries whose value changed",
+			map[string]string{"env": "dev", prefix + "env": ""},
+			map[string]string{"env": "prod", prefix + "env": ""},
+			map[string]string{"env": "prod", prefix + "env": ""},
+			true,
+		},
+		{
+			"removes entries that are no longer taken along",
+			map[string]string{"own": "kept", "env": "prod", prefix + "env": "", "team": "a", prefix + "team": ""},
+			map[string]string{"env": "prod", prefix + "env": ""},
+			map[string]string{"own": "kept", "env": "prod", prefix + "env": ""},
+			true,
+		},
+		{
+			"reports no change when already in sync",
+			map[string]string{"own": "kept", "env": "prod", prefix + "env": ""},
+			map[string]string{"env": "prod", prefix + "env": ""},
+			map[string]string{"own": "kept", "env": "prod", prefix + "env": ""},
+			false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.testName, func(t *testing.T) {
+			t.Parallel()
+
+			changed := syncMetadataMap(tt.existing, tt.desired, prefix, testLog, "label")
+
+			assert.Equal(t, tt.expectedChanged, changed)
+			assert.Equal(t, tt.expected, tt.existing)
+		})
+	}
+}
+
 func TestLoadConfigFromEnvCapiClusterName(t *testing.T) {
 	tests := []struct {
 		testName string
