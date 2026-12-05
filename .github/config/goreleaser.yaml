@@ -1,10 +1,15 @@
-# before:
-  # hooks:
-    # - go mod download
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
 dist: bin
 project_name: capi2argo-cluster-operator
-env:
-  - DOCKER_REPO="ghcr.io/dntosas"
+
+# chart-releaser tags every chart release as capi2argo-cluster-operator-X.Y.Z.
+# Those are not application versions, so leave them out when looking for the
+# latest tag.
+git:
+  ignore_tags:
+    - "capi2argo-cluster-operator-*"
+
 builds:
   - env:
       - CGO_ENABLED=0
@@ -19,67 +24,33 @@ builds:
       - -mod=vendor
     ldflags:
       - -s -w
-      - -X {{ .ProjectName }}/cmd.Version={{ .Version }}
-      - -X {{ .ProjectName }}/cmd.CommitHash={{ .FullCommit }}
+      - -X main.Version={{ .Version }}
+      - -X main.CommitHash={{ .FullCommit }}
     main: .
 
-dockers:
-  # amd64
-  - image_templates:
-      - ghcr.io/dntosas/{{ .ProjectName }}:{{ .Version }}-amd64
-      - ghcr.io/dntosas/{{ .ProjectName }}:v{{ .Version }}-amd64
-      - ghcr.io/dntosas/{{ .ProjectName }}:latest-amd64
-    dockerfile: Dockerfile
-    use: buildx
-    goos: linux
-    goarch: amd64
-    build_flag_templates:
-    - "--pull"
-    - "--label=org.opencontainers.image.created={{.Date}}"
-    - "--label=org.opencontainers.image.title={{.ProjectName}}"
-    - "--label=org.opencontainers.image.revision={{.FullCommit}}"
-    - "--label=org.opencontainers.image.version={{.Version}}"
-    - "--platform=linux/amd64"
-  # arm64
-  - image_templates:
-      - ghcr.io/dntosas/{{ .ProjectName }}:{{ .Version }}-arm64
-      - ghcr.io/dntosas/{{ .ProjectName }}:v{{ .Version }}-arm64
-      - ghcr.io/dntosas/{{ .ProjectName }}:latest-arm64
-    dockerfile: Dockerfile
-    use: buildx
-    goos: linux
-    goarch: arm64
-    build_flag_templates:
-    - "--pull"
-    - "--label=org.opencontainers.image.created={{.Date}}"
-    - "--label=org.opencontainers.image.title={{.ProjectName}}"
-    - "--label=org.opencontainers.image.revision={{.FullCommit}}"
-    - "--label=org.opencontainers.image.version={{.Version}}"
-    - "--platform=linux/arm64/v8"
-
-docker_manifests:
-  # https://goreleaser.com/customization/docker_manifest/
-  - name_template: ghcr.io/dntosas/{{ .ProjectName }}:{{ .Version }}
-    image_templates:
-      - ghcr.io/dntosas/{{ .ProjectName }}:{{ .Version }}-amd64
-      - ghcr.io/dntosas/{{ .ProjectName }}:{{ .Version }}-arm64
-  - name_template: ghcr.io/dntosas/{{ .ProjectName }}:v{{ .Version }}
-    image_templates:
-      - ghcr.io/dntosas/{{ .ProjectName }}:{{ .Version }}-amd64
-      - ghcr.io/dntosas/{{ .ProjectName }}:{{ .Version }}-arm64
-  - name_template: ghcr.io/dntosas/{{ .ProjectName }}:latest
-    image_templates:
-      - ghcr.io/dntosas/{{ .ProjectName }}:latest-amd64
-      - ghcr.io/dntosas/{{ .ProjectName }}:latest-arm64
-
-# TODO: Sign docker images
-# docker_signs:
-# - artifacts: all
-#   stdin: "{{ .Env.COSIGN_PASSWORD }}"
-#   args: ["sign", "--key=cosign.key", "${artifact}@${digest}", "--yes"]
+# One multi-arch image per tag. The Dockerfile copies the binary from
+# $TARGETPLATFORM/, which is where GoReleaser places it in the build context.
+dockers_v2:
+  - images:
+      - ghcr.io/dntosas/{{ .ProjectName }}
+    tags:
+      - "{{ .Version }}"
+      - "v{{ .Version }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    flags:
+      - --pull
+    labels:
+      org.opencontainers.image.created: "{{ .Date }}"
+      org.opencontainers.image.title: "{{ .ProjectName }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.source: "https://github.com/dntosas/{{ .ProjectName }}"
 
 archives:
-  - format: tar.gz
+  - formats: [tar.gz]
     # this name template makes the OS and Arch compatible with the results of uname.
     name_template: >-
       {{ .ProjectName }}_
@@ -88,19 +59,90 @@ archives:
       {{- else if eq .Arch "386" }}i386
       {{- else }}{{ .Arch }}{{ end }}
       {{- if .Arm }}v{{ .Arm }}{{ end }}
-    # use zip for windows archives
-    format_overrides:
-    - goos: windows
-      format: zip
+
 checksum:
   name_template: 'checksums.txt'
+
+# SPDX SBOM per release archive, generated with syft (installed in the
+# release workflow) and uploaded alongside the archives.
+sboms:
+  - artifacts: archive
+
+# Keyless (Sigstore) signatures. The release workflow runs with
+# `id-token: write`, so cosign obtains a short-lived certificate bound to the
+# workflow identity; no long-lived signing key exists anywhere.
+#
+# cosign >= 3 writes blob signatures as a single Sigstore bundle (signature,
+# certificate and transparency-log entry in one JSON file) and requires
+# `--bundle`. The bundle is uploaded as `checksums.txt.sigstore.json`.
+#
+# Verify a release checksum file with:
+#   cosign verify-blob --bundle checksums.txt.sigstore.json \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+#     --certificate-identity-regexp '^https://github.com/dntosas/capi2argo-cluster-operator/\.github/workflows/go-release\.yml@refs/tags/v' \
+#     checksums.txt
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: '${artifact}.sigstore.json'
+    output: true
+    args:
+      - sign-blob
+      - '--bundle=${signature}'
+      - '${artifact}'
+      - --yes
+
+# Sign the multi-arch image by digest. Every tag points at the same digest,
+# so each tag adds a signature to the same image.
+#
+# `--new-bundle-format=false` keeps the signature in the layout cosign has
+# used since 1.x: a `sha256-<digest>.sig` tag next to the image. cosign 3
+# defaults to storing it as an OCI 1.1 referring artifact instead, which
+# cosign 2.x clients and older Kyverno releases cannot verify. The legacy
+# layout also requires `--use-signing-config=false`: cosign 3's default of
+# resolving Fulcio/Rekor URLs from the TUF signing config is only valid with
+# the new bundle format. Drop both flags once consumers are on cosign 3.
+#
+# Verify an image with:
+#   cosign verify ghcr.io/dntosas/capi2argo-cluster-operator:vX.Y.Z \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+#     --certificate-identity-regexp '^https://github.com/dntosas/capi2argo-cluster-operator/\.github/workflows/go-release\.yml@refs/tags/v'
+docker_signs:
+  - cmd: cosign
+    artifacts: images
+    output: true
+    args:
+      - sign
+      - --new-bundle-format=false
+      - --use-signing-config=false
+      - '${artifact}@${digest}'
+      - --yes
+
 snapshot:
-  name_template: "{{ incpatch .Version }}-SNAPSHOT"
+  version_template: "{{ incpatch .Version }}-SNAPSHOT"
+
 changelog:
   sort: asc
+  abbrev: 7
   filters:
     exclude:
       - '^Merge\spull\srequest\s'
-
-# release:
-#   draft: true
+  # Group by Conventional Commits type so release notes read as a changelog.
+  groups:
+    - title: Breaking changes
+      regexp: '^.*?[a-z]+(\([[:word:]]+\))?!:.+$'
+      order: 0
+    - title: Features
+      regexp: '^.*?feat(\([[:word:]]+\))?:.+$'
+      order: 1
+    - title: Bug fixes
+      regexp: '^.*?fix(\([[:word:]]+\))?:.+$'
+      order: 2
+    - title: Performance
+      regexp: '^.*?perf(\([[:word:]]+\))?:.+$'
+      order: 3
+    - title: Dependencies
+      regexp: '^.*?(build|chore)\(deps\):.+$'
+      order: 4
+    - title: Other changes
+      order: 999
