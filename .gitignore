@@ -29,3 +29,6 @@ dist/
 cosign.key
 .vscode
 /capi2argo-cluster-operator
+
+# Python bytecode
+__pycache__/
