@@ -53,7 +53,7 @@ type Config struct {
 
 	// ExecProviderConfig is written to the ArgoCD secret of every cluster
 	// labelled auth-mode.capi-to-argocd=exec, in place of the kubeconfig
-	// credentials. Nil disables exec auth.
+	// credentials. When nil, clusters carrying that label are not synced.
 	ExecProviderConfig *ArgoExecProviderConfig
 }
 
@@ -61,6 +61,7 @@ type Config struct {
 var (
 	ErrInvalidExecProviderConfig = errors.New("invalid exec provider config")
 	ErrExecProviderNotConfigured = errors.New("cluster requests exec auth but no exec provider config is set")
+	ErrUnknownAuthMode           = errors.New("unknown auth mode")
 )
 
 // LoadConfigFromEnv builds a Config from environment variables with sensible defaults.

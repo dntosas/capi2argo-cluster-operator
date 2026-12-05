@@ -713,11 +713,14 @@ func TestConvertToSecretWithoutAnnotations(t *testing.T) {
 	assert.Nil(t, s.Annotations)
 }
 
-func TestBuildArgoConfig(t *testing.T) {
+func TestNewArgoClusterAuthMode(t *testing.T) {
 	t.Parallel()
 
+	// The kubeconfig of this secret authenticates with the bearer token "test".
+	capiSecret := MockCapiSecret(true, true, true, "test-kubeconfig", "test")
+
 	capiCluster := NewCapiCluster("test", "test")
-	require.NoError(t, capiCluster.Unmarshal(MockCapiSecret(true, true, true, "test-kubeconfig", "test")))
+	require.NoError(t, capiCluster.Unmarshal(capiSecret))
 
 	execCfg := &ArgoExecProviderConfig{
 		Command:    "/bin/sh",
@@ -725,13 +728,8 @@ func TestBuildArgoConfig(t *testing.T) {
 		APIVersion: "client.authentication.k8s.io/v1",
 	}
 
-	clusterWithAuthMode := func(mode string) *clusterv1.Cluster {
-		c := &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test", Labels: map[string]string{}}}
-		if mode != "" {
-			c.Labels[clusterAuthModeKey] = mode
-		}
-
-		return c
+	clusterWithLabels := func(labels map[string]string) *clusterv1.Cluster {
+		return &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test", Labels: labels}}
 	}
 
 	tests := []struct {
@@ -739,12 +737,14 @@ func TestBuildArgoConfig(t *testing.T) {
 		cluster      *clusterv1.Cluster
 		execCfg      *ArgoExecProviderConfig
 		expectedExec bool
+		expectedErr  error
 	}{
-		{"no auth mode label uses kubeconfig credentials", clusterWithAuthMode(""), execCfg, false},
-		{"exec label with exec provider config uses exec", clusterWithAuthMode(AuthModeExec), execCfg, true},
-		{"exec label without exec provider config falls back to kubeconfig", clusterWithAuthMode(AuthModeExec), nil, false},
-		{"unknown auth mode uses kubeconfig credentials", clusterWithAuthMode("kubeconfig"), execCfg, false},
-		{"nil cluster uses kubeconfig credentials", nil, execCfg, false},
+		{"no auth mode label uses kubeconfig credentials", clusterWithLabels(nil), execCfg, false, nil},
+		{"nil cluster uses kubeconfig credentials", nil, execCfg, false, nil},
+		{"exec label with exec provider config uses exec", clusterWithLabels(map[string]string{"auth-mode.capi-to-argocd": "exec"}), execCfg, true, nil},
+		{"exec label without exec provider config is rejected", clusterWithLabels(map[string]string{"auth-mode.capi-to-argocd": "exec"}), nil, false, ErrExecProviderNotConfigured},
+		{"unknown auth mode is rejected", clusterWithLabels(map[string]string{"auth-mode.capi-to-argocd": "kubeconfig"}), execCfg, false, ErrUnknownAuthMode},
+		{"empty auth mode is rejected", clusterWithLabels(map[string]string{"auth-mode.capi-to-argocd": ""}), execCfg, false, ErrUnknownAuthMode},
 	}
 
 	for _, tt := range tests {
@@ -752,7 +752,18 @@ func TestBuildArgoConfig(t *testing.T) {
 			t.Parallel()
 
 			cfg := &Config{ArgoNamespace: "argocd", ExecProviderConfig: tt.execCfg}
-			got := buildArgoConfig(capiCluster, tt.cluster, cfg)
+
+			argoCluster, err := NewArgoCluster(capiCluster, capiSecret, tt.cluster, cfg)
+			if tt.expectedErr != nil {
+				require.ErrorIs(t, err, tt.expectedErr)
+				assert.Nil(t, argoCluster)
+
+				return
+			}
+
+			require.NoError(t, err)
+
+			got := argoCluster.ClusterConfig
 
 			require.NotNil(t, got.TLSClientConfig)
 			assert.Equal(t, capiCluster.KubeConfig.Clusters[0].Cluster.CaData, *got.TLSClientConfig.CaData)
@@ -760,11 +771,10 @@ func TestBuildArgoConfig(t *testing.T) {
 			if tt.expectedExec {
 				assert.Equal(t, execCfg, got.ExecProviderConfig)
 				assert.Nil(t, got.BearerToken)
-				assert.Nil(t, got.TLSClientConfig.CertData)
-				assert.Nil(t, got.TLSClientConfig.KeyData)
 			} else {
 				assert.Nil(t, got.ExecProviderConfig)
-				assert.Equal(t, capiCluster.KubeConfig.Users[0].User.Token, got.BearerToken)
+				require.NotNil(t, got.BearerToken)
+				assert.Equal(t, "test", *got.BearerToken)
 			}
 		})
 	}

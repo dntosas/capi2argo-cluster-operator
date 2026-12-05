@@ -95,6 +95,11 @@ func NewArgoCluster(c *CapiCluster, s *corev1.Secret, cluster *clusterv1.Cluster
 		}
 	}
 
+	clusterConfig, err := buildArgoConfig(c, cluster, cfg)
+	if err != nil {
+		return nil, err
+	}
+
 	return &ArgoCluster{
 		NamespacedName: BuildNamespacedName(s.ObjectMeta.Name, s.ObjectMeta.Namespace, cfg),
 		ClusterName:    BuildClusterName(c.KubeConfig.Clusters[0].Name, s.ObjectMeta.Namespace, cfg),
@@ -105,47 +110,57 @@ func NewArgoCluster(c *CapiCluster, s *corev1.Secret, cluster *clusterv1.Cluster
 		},
 		TakeAlongLabels:      takeAlongLabels,
 		TakeAlongAnnotations: takeAlongAnnotations,
-		ClusterConfig:        buildArgoConfig(c, cluster, cfg),
+		ClusterConfig:        clusterConfig,
 	}, nil
 }
 
 // buildArgoConfig returns the ArgoCD connection config for a cluster. Clusters
 // labelled with clusterAuthModeKey=exec get the CA from the kubeconfig and the
 // configured exec provider, without any credential copied from the kubeconfig.
-// Every other cluster gets the kubeconfig credentials.
-func buildArgoConfig(c *CapiCluster, cluster *clusterv1.Cluster, cfg *Config) ArgoConfig {
+// Clusters without the label get the kubeconfig credentials.
+//
+// A cluster that carries the label never gets the kubeconfig credentials: when
+// the value is not a known auth mode, or no exec provider is configured, an
+// error is returned so that nothing is written for that cluster.
+func buildArgoConfig(c *CapiCluster, cluster *clusterv1.Cluster, cfg *Config) (ArgoConfig, error) {
 	caData := c.KubeConfig.Clusters[0].Cluster.CaData
 
-	if clusterAuthMode(cluster) == AuthModeExec {
-		if cfg.ExecProviderConfig != nil {
-			return ArgoConfig{
-				TLSClientConfig:    &ArgoTLS{CaData: &caData},
-				ExecProviderConfig: cfg.ExecProviderConfig,
-			}
-		}
+	mode, labelled := clusterAuthMode(cluster)
+	if !labelled {
+		return ArgoConfig{
+			BearerToken: c.KubeConfig.Users[0].User.Token,
+			TLSClientConfig: &ArgoTLS{
+				CaData:   &caData,
+				CertData: c.KubeConfig.Users[0].User.CertData,
+				KeyData:  c.KubeConfig.Users[0].User.KeyData,
+			},
+		}, nil
+	}
 
-		ctrl.Log.WithName("argoCluster").Error(ErrExecProviderNotConfigured,
-			"falling back to kubeconfig credentials", "cluster", cluster.Name, "namespace", cluster.Namespace)
+	if mode != AuthModeExec {
+		return ArgoConfig{}, fmt.Errorf("%w %q in label %s, supported: %q", ErrUnknownAuthMode, mode, clusterAuthModeKey, AuthModeExec)
+	}
+
+	if cfg.ExecProviderConfig == nil {
+		return ArgoConfig{}, ErrExecProviderNotConfigured
 	}
 
 	return ArgoConfig{
-		BearerToken: c.KubeConfig.Users[0].User.Token,
-		TLSClientConfig: &ArgoTLS{
-			CaData:   &caData,
-			CertData: c.KubeConfig.Users[0].User.CertData,
-			KeyData:  c.KubeConfig.Users[0].User.KeyData,
-		},
-	}
+		TLSClientConfig:    &ArgoTLS{CaData: &caData},
+		ExecProviderConfig: cfg.ExecProviderConfig,
+	}, nil
 }
 
-// clusterAuthMode returns the value of the clusterAuthModeKey label, or an
-// empty string when the cluster or the label is missing.
-func clusterAuthMode(cluster *clusterv1.Cluster) string {
+// clusterAuthMode returns the value of the clusterAuthModeKey label and
+// whether the cluster carries that label at all.
+func clusterAuthMode(cluster *clusterv1.Cluster) (string, bool) {
 	if cluster == nil {
-		return ""
+		return "", false
 	}
 
-	return cluster.Labels[clusterAuthModeKey]
+	mode, labelled := cluster.Labels[clusterAuthModeKey]
+
+	return mode, labelled
 }
 
 // extractTakeAlongLabel returns the take-along label key from a cluster resource.

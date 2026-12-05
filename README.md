@@ -287,7 +287,9 @@ The resulting ArgoCD secret keeps the CA from the kubeconfig and replaces the cr
 }
 ```
 
-The command runs inside the ArgoCD application controller and server pods, so it must exist in the ArgoCD image. Removing the label switches the cluster back to the kubeconfig credentials on the next sync. A cluster labelled `exec` while `execProviderConfig` is empty keeps the kubeconfig credentials and an error is logged. An invalid `execProviderConfig` stops the operator at startup.
+The command runs inside the ArgoCD application controller and server pods, so it must exist in the ArgoCD image. Removing the label switches the cluster back to the kubeconfig credentials on the next sync. An invalid `execProviderConfig` stops the operator at startup.
+
+A cluster that carries the label never gets the kubeconfig credentials. If `execProviderConfig` is empty, or the label value is anything other than `exec`, syncing that cluster fails with an error: an existing ArgoCD secret is left as it is and no new one is created.
 
 ### Namespaced Names
 

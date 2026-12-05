@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -269,6 +270,55 @@ func TestReconcileSwitchesAuthModeWithClusterLabel(t *testing.T) {
 	env.setClusterLabels(t, execLabel)
 	require.NoError(t, env.reconcile(authModeExecProvider()))
 	assertExecAuth(t, env.argoSecretConfig(t))
+}
+
+func TestReconcileKeepsSecretWhenExecAuthCannotBeApplied(t *testing.T) {
+	t.Parallel()
+
+	execLabel := map[string]string{"auth-mode.capi-to-argocd": "exec"}
+
+	tests := []struct {
+		testName    string
+		namespace   string
+		labels      map[string]string
+		execCfg     *ArgoExecProviderConfig
+		expectedErr error
+	}{
+		{"exec provider not configured", "authmode-unconfigured", execLabel, nil, ErrExecProviderNotConfigured},
+		{"unknown auth mode", "authmode-unknown", map[string]string{"auth-mode.capi-to-argocd": "Exec"}, authModeExecProvider(), ErrUnknownAuthMode},
+		{"empty auth mode", "authmode-empty", map[string]string{"auth-mode.capi-to-argocd": ""}, authModeExecProvider(), ErrUnknownAuthMode},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.testName, func(t *testing.T) {
+			t.Parallel()
+
+			env := newAuthModeEnv(t, tt.namespace, execLabel)
+
+			require.NoError(t, env.reconcile(authModeExecProvider()))
+			assertExecAuth(t, env.argoSecretConfig(t))
+
+			env.setClusterLabels(t, tt.labels)
+
+			require.ErrorIs(t, env.reconcile(tt.execCfg), tt.expectedErr)
+			assertExecAuth(t, env.argoSecretConfig(t))
+		})
+	}
+}
+
+func TestReconcileCreatesNoSecretWhenExecAuthCannotBeApplied(t *testing.T) {
+	t.Parallel()
+
+	env := newAuthModeEnv(t, "authmode-nosecret", map[string]string{"auth-mode.capi-to-argocd": "exec"})
+
+	require.ErrorIs(t, env.reconcile(nil), ErrExecProviderNotConfigured)
+
+	var secret corev1.Secret
+
+	key := types.NamespacedName{Name: "cluster-" + authModeClusterName, Namespace: env.argoNamespace}
+	err := env.client.Get(context.Background(), key, &secret)
+
+	assert.True(t, apierrors.IsNotFound(err), "expected no ArgoCD secret, got err=%v", err)
 }
 
 func TestValidateObjectOwner(t *testing.T) {
