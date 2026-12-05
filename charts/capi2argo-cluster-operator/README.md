@@ -37,6 +37,7 @@ Capi-2-Argo Cluster Operator (CACO) converts ClusterAPI Cluster credentials into
 | containerSecurityContext | object | `{}` |  |
 | debugMode | bool | `false` |  |
 | dryRun | bool | `false` |  |
+| execProviderConfig | object | `{}` | ArgoCD execProviderConfig for clusters labelled `auth-mode.capi-to-argocd: exec` |
 | extraArgs | object | `{}` |  |
 | extraDeploy | list | `[]` |  |
 | extraEnvVars | list | `[]` |  |
