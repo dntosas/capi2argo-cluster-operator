@@ -146,7 +146,7 @@ garbageCollectionEnabled: true
 To exclude a specific cluster from being synced to ArgoCD, add the ignore label to the `Cluster` resource:
 
 ```yaml
-apiVersion: cluster.x-k8s.io/v1beta1
+apiVersion: cluster.x-k8s.io/v1beta2
 kind: Cluster
 metadata:
   name: my-cluster
@@ -161,7 +161,7 @@ CACO can copy labels from a `Cluster` resource to the generated ArgoCD secret. T
 Add a label with the format `take-along-label.capi-to-argocd.<label-key>: ""`:
 
 ```yaml
-apiVersion: cluster.x-k8s.io/v1beta1
+apiVersion: cluster.x-k8s.io/v1beta2
 kind: Cluster
 metadata:
   name: my-cluster
@@ -204,7 +204,7 @@ CACO can copy annotations from a `Cluster` resource to the generated ArgoCD secr
 Add an annotation with the format `take-along-annotation.capi-to-argocd.<annotation-key>: ""`:
 
 ```yaml
-apiVersion: cluster.x-k8s.io/v1beta1
+apiVersion: cluster.x-k8s.io/v1beta2
 kind: Cluster
 metadata:
   name: my-cluster
@@ -271,7 +271,7 @@ execProviderConfig:
 Then label each `Cluster` that should use it:
 
 ```yaml
-apiVersion: cluster.x-k8s.io/v1beta1
+apiVersion: cluster.x-k8s.io/v1beta2
 kind: Cluster
 metadata:
   name: my-cluster
@@ -324,6 +324,12 @@ capiClusterNameEnabled: true
 For a Cluster called `my-cluster`, the `name` in the ArgoCD secret then is `my-cluster`, or `<namespace>-my-cluster` with namespaced names enabled.
 
 Enabling it on a running installation renames the existing ArgoCD clusters on the next sync. Applications and ApplicationSets that refer to a cluster by name have to be updated.
+
+### Cluster API Versions
+
+CACO reads `Cluster` objects through whichever API version the management cluster prefers: `v1beta2` on Cluster API v1.11 and later, `v1beta1` on older releases. It only uses the name, labels and annotations of a Cluster, so there is nothing to configure.
+
+The version is chosen when CACO starts. After upgrading Cluster API from a release older than v1.11, restart CACO so that it moves to `v1beta2`; until then it keeps reading `v1beta1`, which works but is deprecated.
 
 ### Rancher Support
 
