@@ -85,6 +85,20 @@ helm upgrade -i capi2argo capi2argo/capi2argo-cluster-operator
 
 See the [chart values](./charts/capi2argo-cluster-operator/README.md) for all available configuration options.
 
+### Verifying Releases
+
+Releases after `v1.5.0` are signed keylessly with [Sigstore cosign](https://docs.sigstore.dev) from the tagged release workflow and carry [GitHub build provenance attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations). No long-lived signing key exists. To verify an image:
+
+```console
+cosign verify ghcr.io/dntosas/capi2argo-cluster-operator:vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/dntosas/capi2argo-cluster-operator/\.github/workflows/go-release\.yml@refs/tags/v'
+```
+
+or, with the GitHub CLI: `gh attestation verify oci://ghcr.io/dntosas/capi2argo-cluster-operator:vX.Y.Z --owner dntosas`.
+
+Each release also ships an SPDX SBOM per archive and a signed `checksums.txt`.
+
 ## Configuration
 
 CACO is configured through environment variables (set via Helm values):

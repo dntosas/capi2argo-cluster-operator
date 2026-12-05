@@ -1,14 +1,12 @@
 SHELL = /usr/bin/env bash -o pipefail
 .SHELLFLAGS = -ec
 COMMIT = $(shell git log --pretty=format:'%h' -n 1)
-VERSION=$(shell git describe --tags)
+VERSION = $(shell git describe --tags --match 'v*')
 USER = $(shell id -u)
 GROUP = $(shell id -g)
 PROJECT = "capi2argo-cluster-operator"
-GOBUILD_OPTS = -ldflags="-s -w -X ${PROJECT}/cmd.Version=${VERSION} -X ${PROJECT}/cmd.CommitHash=${COMMIT}"
-GO_IMAGE = "golang:1.27-alpine"
+GOBUILD_OPTS = -ldflags="-s -w -X main.Version=${VERSION} -X main.CommitHash=${COMMIT}"
 GO_IMAGE_CI = "golangci/golangci-lint:v2.15.0"
-DISTROLESS_IMAGE = "gcr.io/distroless/static:nonroot"
 IMAGE_TAG_BASE ?= "ghcr.io/dntosas/${PROJECT}"
 
 # ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.
@@ -72,7 +70,7 @@ run: ## Run the controller from your host against your current kconfig context.
 
 .PHONY: docker-build-dev
 docker-build-dev: build ## Build docker image with the manager.
-	docker build --build-arg GO_IMAGE=${GO_IMAGE} --build-arg DISTROLESS_IMAGE=${DISTROLESS_IMAGE} -t ${IMAGE_TAG_BASE}:dev --no-cache .
+	docker build --build-arg BIN_DIR=. -t ${IMAGE_TAG_BASE}:dev --no-cache .
 
 .PHONY: docker-push-dev
 docker-push-dev: ## Push docker image with the manager.
