@@ -11,7 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
 
@@ -352,7 +352,7 @@ func BuildClusterName(s string, namespace string, cfg *Config) string {
 
 // ConvertToSecret converts an ArgoCluster into a Kubernetes Secret.
 func (a *ArgoCluster) ConvertToSecret() (*corev1.Secret, error) {
-	c, err := json.Marshal(a.ClusterConfig)
+	c, err := json.Marshal(a.ClusterConfig) //nolint:gosec // G117: the credentials are the payload of the ArgoCD cluster Secret.
 	if err != nil {
 		return nil, fmt.Errorf("marshalling ArgoCluster config: %w", err)
 	}
