@@ -38,6 +38,12 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v7
 
+    # Build with the same Go release as CI instead of whatever the runner ships.
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version: '1.27'
+
     - name: Initialize CodeQL
       uses: github/codeql-action/init@v4
       with:
