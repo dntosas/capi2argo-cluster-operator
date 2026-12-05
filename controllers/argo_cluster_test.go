@@ -379,7 +379,7 @@ func TestResolveClusterNameSource(t *testing.T) {
 		testConfig         *Config
 		testExpectedValues string
 	}{
-		{"defaults to kubeconfig context name", &Config{EnableCapiClusterName: false}, "gke_my-project_europe-west1_my-cluster"},
+		{"defaults to kubeconfig cluster name", &Config{EnableCapiClusterName: false}, "gke_my-project_europe-west1_my-cluster"},
 		{"uses CAPI cluster name when enabled", &Config{EnableCapiClusterName: true}, "my-cluster"},
 	}
 	for _, tt := range tests {

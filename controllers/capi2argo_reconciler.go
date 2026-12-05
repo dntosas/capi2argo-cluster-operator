@@ -52,8 +52,8 @@ type Config struct {
 	// annotations from CAPI Cluster resources to ArgoCD secrets.
 	EnableAutoAnnotationCopy bool
 
-	// EnableCapiClusterName uses the CAPI Cluster's name instead of the
-	// kubeconfig context name for the ArgoCD cluster name field.
+	// EnableCapiClusterName names the ArgoCD cluster after the CAPI Cluster
+	// instead of the cluster entry found in its kubeconfig.
 	EnableCapiClusterName bool
 
 	// ExecProviderConfig is written to the ArgoCD secret of every cluster

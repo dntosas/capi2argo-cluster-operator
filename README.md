@@ -97,7 +97,7 @@ CACO is configured through environment variables (set via Helm values):
 | `ENABLE_NAMESPACED_NAMES` | `namespacedNamesEnabled` | `false` | Prepend cluster namespace to ArgoCD secret names to avoid collisions |
 | `ENABLE_AUTO_LABEL_COPY` | *(via `extraEnvVars`)* | `false` | Automatically copy all non-system labels from CAPI Cluster to ArgoCD secret |
 | `ENABLE_AUTO_ANNOTATION_COPY` | `autoAnnotationCopyEnabled` | `false` | Automatically copy all non-system annotations from CAPI Cluster to ArgoCD secret |
-| `ENABLE_CAPI_CLUSTER_NAME` | `capiClusterNameEnabled` | `false` | Use the CAPI Cluster name instead of the kubeconfig context name for the ArgoCD cluster name |
+| `ENABLE_CAPI_CLUSTER_NAME` | `capiClusterNameEnabled` | `false` | Name the ArgoCD cluster after the CAPI Cluster instead of the cluster name found in its kubeconfig |
 | `ARGOCD_EXEC_PROVIDER_CONFIG` | `execProviderConfig` | `""` (disabled) | JSON ArgoCD `execProviderConfig` used for clusters labelled `auth-mode.capi-to-argocd: exec` |
 
 ### CLI Flags
@@ -311,6 +311,19 @@ namespacedNamesEnabled: true
 ```
 
 This changes the ArgoCD secret name from `cluster-prod` to `cluster-<namespace>-prod`.
+
+### CAPI Cluster Name
+
+By default the ArgoCD cluster is named after the cluster entry in the CAPI kubeconfig. Some providers do not use the CAPI Cluster name there: GKE kubeconfigs, for example, call the cluster `gke_<project>_<location>_<cluster>`. Enable this option to name the ArgoCD cluster after the CAPI Cluster instead:
+
+```yaml
+# values.yaml
+capiClusterNameEnabled: true
+```
+
+For a Cluster called `my-cluster`, the `name` in the ArgoCD secret then is `my-cluster`, or `<namespace>-my-cluster` with namespaced names enabled.
+
+Enabling it on a running installation renames the existing ArgoCD clusters on the next sync. Applications and ApplicationSets that refer to a cluster by name have to be updated.
 
 ### Rancher Support
 

@@ -330,8 +330,8 @@ func BuildNamespacedName(s string, namespace string, cfg *Config) types.Namespac
 }
 
 // resolveClusterNameSource picks the source string for the ArgoCD cluster
-// name: the kubeconfig context name by default, or the CAPI Cluster name
-// when Config.EnableCapiClusterName is set.
+// name: the name of the cluster entry in the kubeconfig by default, or the
+// CAPI Cluster name when Config.EnableCapiClusterName is set.
 func resolveClusterNameSource(c *CapiCluster, cfg *Config) string {
 	if cfg.EnableCapiClusterName {
 		return c.Name
