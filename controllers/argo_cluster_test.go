@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	"sigs.k8s.io/yaml"
 )
 
@@ -52,12 +51,12 @@ func TestBuildTakeAlongLabels(t *testing.T) {
 
 	tests := []struct {
 		testName           string
-		testMock           *clusterv1.Cluster
+		testMock           *metav1.PartialObjectMetadata
 		testExpectedError  bool
 		testExpectedValues map[string]string
 	}{
 		{"Test with no take-along-labels label",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -67,7 +66,7 @@ func TestBuildTakeAlongLabels(t *testing.T) {
 				},
 			}, false, map[string]string{}},
 		{"Test with take-along-labels label (multiple)",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -86,7 +85,7 @@ func TestBuildTakeAlongLabels(t *testing.T) {
 				fmt.Sprintf("%s%s", clusterTakenFromClusterKey, "my.mydomain.com/subkey"): "",
 			}},
 		{"Test with take-along-labels label (single)",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -102,7 +101,7 @@ func TestBuildTakeAlongLabels(t *testing.T) {
 				fmt.Sprintf("%s%s", clusterTakenFromClusterKey, "foo"): "",
 			}},
 		{"Test with take-along-labels label (single) and take-along-labels label not found",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -115,7 +114,7 @@ func TestBuildTakeAlongLabels(t *testing.T) {
 				},
 			}, true, map[string]string{}},
 		{"Test with take-along-labels label (multiple) and take-along-labels label not found",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -267,12 +266,12 @@ func TestBuildTakeAlongLabelsWithAutoMode(t *testing.T) {
 
 	tests := []struct {
 		testName           string
-		testMock           *clusterv1.Cluster
+		testMock           *metav1.PartialObjectMetadata
 		testExpectedValues map[string]string
 	}{
 		{
 			"Test auto mode with user labels",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -290,7 +289,7 @@ func TestBuildTakeAlongLabelsWithAutoMode(t *testing.T) {
 		},
 		{
 			"Test auto mode filters out system labels",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -397,7 +396,7 @@ func TestValidateClusterIgnoreLabel(t *testing.T) {
 
 	tests := []struct {
 		testName          string
-		testMock          *clusterv1.Cluster
+		testMock          *metav1.PartialObjectMetadata
 		testExpectedValue bool
 	}{
 		{
@@ -407,7 +406,7 @@ func TestValidateClusterIgnoreLabel(t *testing.T) {
 		},
 		{
 			"Test with cluster without ignore label",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -420,7 +419,7 @@ func TestValidateClusterIgnoreLabel(t *testing.T) {
 		},
 		{
 			"Test with cluster with ignore label",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -573,12 +572,12 @@ func TestBuildTakeAlongAnnotations(t *testing.T) {
 
 	tests := []struct {
 		testName           string
-		testMock           *clusterv1.Cluster
+		testMock           *metav1.PartialObjectMetadata
 		testExpectedError  bool
 		testExpectedValues map[string]string
 	}{
 		{"Test with no take-along annotations",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -588,7 +587,7 @@ func TestBuildTakeAlongAnnotations(t *testing.T) {
 				},
 			}, false, map[string]string{}},
 		{"Test with single take-along annotation",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -603,7 +602,7 @@ func TestBuildTakeAlongAnnotations(t *testing.T) {
 				fmt.Sprintf("%s%s", annotationTakenFromClusterKey, "my-branch-name"): "",
 			}},
 		{"Test with multiple take-along annotations",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -621,7 +620,7 @@ func TestBuildTakeAlongAnnotations(t *testing.T) {
 				fmt.Sprintf("%s%s", annotationTakenFromClusterKey, "my.domain.com/revision"): "",
 			}},
 		{"Test with take-along annotation not found on cluster",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -658,12 +657,12 @@ func TestBuildTakeAlongAnnotationsWithAutoMode(t *testing.T) {
 
 	tests := []struct {
 		testName           string
-		testMock           *clusterv1.Cluster
+		testMock           *metav1.PartialObjectMetadata
 		testExpectedValues map[string]string
 	}{
 		{
 			"Test auto mode with user annotations",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -681,7 +680,7 @@ func TestBuildTakeAlongAnnotationsWithAutoMode(t *testing.T) {
 		},
 		{
 			"Test auto mode filters out system annotations",
-			&clusterv1.Cluster{
+			&metav1.PartialObjectMetadata{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test",
 					Namespace: "test",
@@ -758,13 +757,13 @@ func TestNewArgoClusterAuthMode(t *testing.T) {
 		APIVersion: "client.authentication.k8s.io/v1",
 	}
 
-	clusterWithLabels := func(labels map[string]string) *clusterv1.Cluster {
-		return &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test", Labels: labels}}
+	clusterWithLabels := func(labels map[string]string) *metav1.PartialObjectMetadata {
+		return &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test", Labels: labels}}
 	}
 
 	tests := []struct {
 		testName     string
-		cluster      *clusterv1.Cluster
+		cluster      *metav1.PartialObjectMetadata
 		execCfg      *ArgoExecProviderConfig
 		expectedExec bool
 		expectedErr  error

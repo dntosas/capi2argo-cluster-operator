@@ -8,12 +8,43 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // MockClusterCRD returns a minimal CAPI Cluster CRD, enough for the test API
 // server to store Cluster objects so that Reconcile gets past the Cluster lookup.
-func MockClusterCRD() *apiextensionsv1.CustomResourceDefinition {
+// storage is the version objects are stored in. The deprecated versions are
+// served next to it and flagged the way Cluster API flags v1beta1 since v1.11.
+func MockClusterCRD(storage string, deprecated ...string) *apiextensionsv1.CustomResourceDefinition {
 	preserveUnknownFields := true
+
+	version := func(name string) apiextensionsv1.CustomResourceDefinitionVersion {
+		return apiextensionsv1.CustomResourceDefinitionVersion{
+			Name:    name,
+			Served:  true,
+			Storage: name == storage,
+			Schema: &apiextensionsv1.CustomResourceValidation{
+				OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{
+					Type:                   "object",
+					XPreserveUnknownFields: &preserveUnknownFields,
+				},
+			},
+		}
+	}
+
+	versions := make([]apiextensionsv1.CustomResourceDefinitionVersion, 0, len(deprecated)+1)
+
+	for _, name := range deprecated {
+		warning := "cluster.x-k8s.io/" + name + " Cluster is deprecated; use cluster.x-k8s.io/" + storage + " Cluster"
+
+		v := version(name)
+		v.Deprecated = true
+		v.DeprecationWarning = &warning
+
+		versions = append(versions, v)
+	}
+
+	versions = append(versions, version(storage))
 
 	return &apiextensionsv1.CustomResourceDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: "clusters.cluster.x-k8s.io"},
@@ -25,20 +56,22 @@ func MockClusterCRD() *apiextensionsv1.CustomResourceDefinition {
 				Kind:     "Cluster",
 				ListKind: "ClusterList",
 			},
-			Scope: apiextensionsv1.NamespaceScoped,
-			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{
-				Name:    "v1beta1",
-				Served:  true,
-				Storage: true,
-				Schema: &apiextensionsv1.CustomResourceValidation{
-					OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{
-						Type:                   "object",
-						XPreserveUnknownFields: &preserveUnknownFields,
-					},
-				},
-			}},
+			Scope:    apiextensionsv1.NamespaceScoped,
+			Versions: versions,
 		},
 	}
+}
+
+// MockCluster returns a CAPI Cluster addressed through the given API version.
+func MockCluster(version string, name string, namespace string, labels map[string]string) *unstructured.Unstructured {
+	cluster := &unstructured.Unstructured{}
+	cluster.SetAPIVersion("cluster.x-k8s.io/" + version)
+	cluster.SetKind("Cluster")
+	cluster.SetName(name)
+	cluster.SetNamespace(namespace)
+	cluster.SetLabels(labels)
+
+	return cluster
 }
 
 // MockCapiCertSecret returns a valid CAPI secret for clusterName whose

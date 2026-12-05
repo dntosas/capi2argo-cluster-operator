@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,10 +18,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
-	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -53,11 +52,9 @@ var (
 func TestMain(m *testing.M) {
 	logf.SetLogger(zap.New(zap.WriteTo(os.Stdout), zap.UseDevMode(true)))
 
-	// Register ClusterAPI types in the test scheme so the client can work with Cluster objects.
-	utilruntime.Must(clusterv1.AddToScheme(scheme.Scheme))
-
 	testEnv = &envtest.Environment{
-		CRDs: []*apiextensionsv1.CustomResourceDefinition{MockClusterCRD()},
+		// Serve Cluster the way Cluster API does since v1.11.
+		CRDs: []*apiextensionsv1.CustomResourceDefinition{MockClusterCRD("v1beta2", "v1beta1")},
 	}
 
 	var err error
@@ -165,31 +162,37 @@ type argoSecretConfig struct {
 // reconcileEnv is a CAPI cluster whose kubeconfig holds a client certificate,
 // living in namespaces of its own.
 type reconcileEnv struct {
-	client        client.Client
-	capiNamespace string
-	argoNamespace string
+	client         client.Client
+	capiNamespace  string
+	argoNamespace  string
+	clusterVersion string
 }
 
+// newReconcileEnv creates the environment on the API server started in TestMain.
 func newReconcileEnv(t *testing.T, name string, clusterLabels map[string]string) *reconcileEnv {
+	t.Helper()
+
+	return newReconcileEnvOn(t, testRestCfg, "v1beta2", name, clusterLabels)
+}
+
+// newReconcileEnvOn creates the environment on the API server behind restCfg
+// and writes the Cluster through clusterVersion.
+func newReconcileEnvOn(t *testing.T, restCfg *rest.Config, clusterVersion string, name string, clusterLabels map[string]string) *reconcileEnv {
 	t.Helper()
 
 	// The manager client reads from a cache that lags behind writes. These
 	// tests read back what Reconcile just wrote, so they use a direct client.
-	c, err := client.New(testRestCfg, client.Options{Scheme: scheme.Scheme})
+	c, err := client.New(restCfg, client.Options{Scheme: scheme.Scheme})
 	require.NoError(t, err)
 
-	env := &reconcileEnv{client: c, capiNamespace: name, argoNamespace: name + "-argocd"}
+	env := &reconcileEnv{client: c, capiNamespace: name, argoNamespace: name + "-argocd", clusterVersion: clusterVersion}
 	ctx := context.Background()
 
 	for _, ns := range []string{env.capiNamespace, env.argoNamespace} {
 		require.NoError(t, c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}))
 	}
 
-	require.NoError(t, c.Create(ctx, &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{
-		Name:      reconcileEnvClusterName,
-		Namespace: env.capiNamespace,
-		Labels:    clusterLabels,
-	}}))
+	require.NoError(t, c.Create(ctx, MockCluster(clusterVersion, reconcileEnvClusterName, env.capiNamespace, clusterLabels)))
 	require.NoError(t, c.Create(ctx, MockCapiCertSecret(reconcileEnvClusterName, env.capiNamespace)))
 
 	return env
@@ -234,13 +237,13 @@ func (e *reconcileEnv) setClusterLabels(t *testing.T, labels map[string]string) 
 
 	ctx := context.Background()
 
-	var cluster clusterv1.Cluster
+	cluster := MockCluster(e.clusterVersion, reconcileEnvClusterName, e.capiNamespace, nil)
 
-	require.NoError(t, e.client.Get(ctx, types.NamespacedName{Name: reconcileEnvClusterName, Namespace: e.capiNamespace}, &cluster))
+	require.NoError(t, e.client.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-	cluster.Labels = labels
+	cluster.SetLabels(labels)
 
-	require.NoError(t, e.client.Update(ctx, &cluster))
+	require.NoError(t, e.client.Update(ctx, cluster))
 }
 
 func (e *reconcileEnv) argoSecretConfig(t *testing.T) argoSecretConfig {
@@ -256,6 +259,38 @@ func (e *reconcileEnv) argoSecretConfig(t *testing.T) argoSecretConfig {
 	require.NoError(t, json.Unmarshal(secret.Data["config"], &cfg))
 
 	return cfg
+}
+
+// argoSecretLabels returns the labels of the ArgoCD secret of the cluster.
+func (e *reconcileEnv) argoSecretLabels(t *testing.T) map[string]string {
+	t.Helper()
+
+	var secret corev1.Secret
+
+	key := types.NamespacedName{Name: "cluster-" + reconcileEnvClusterName, Namespace: e.argoNamespace}
+	require.NoError(t, e.client.Get(context.Background(), key, &secret))
+
+	return secret.Labels
+}
+
+// warningRecorder collects the warnings an API server sends along with its responses.
+type warningRecorder struct {
+	mu       sync.Mutex
+	warnings []string
+}
+
+func (w *warningRecorder) HandleWarningHeader(_ int, _ string, text string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.warnings = append(w.warnings, text)
+}
+
+func (w *warningRecorder) recorded() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return slices.Clone(w.warnings)
 }
 
 func assertExecAuth(t *testing.T, got argoSecretConfig) {
@@ -340,6 +375,47 @@ func TestReconcileCreatesNoSecretWhenExecAuthCannotBeApplied(t *testing.T) {
 	err := env.client.Get(context.Background(), key, &secret)
 
 	assert.True(t, apierrors.IsNotFound(err), "expected no ArgoCD secret, got err=%v", err)
+}
+
+func TestReconcileReadsClusterThroughServedVersion(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		testName       string
+		crd            *apiextensionsv1.CustomResourceDefinition
+		clusterVersion string
+	}{
+		{"only v1beta1 is served, as before Cluster API v1.11", MockClusterCRD("v1beta1"), "v1beta1"},
+		{"v1beta1 is deprecated in favour of v1beta2, as since Cluster API v1.11", MockClusterCRD("v1beta2", "v1beta1"), "v1beta2"},
+		{"only v1beta2 is served, as once v1beta1 is removed", MockClusterCRD("v1beta2"), "v1beta2"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.testName, func(t *testing.T) {
+			t.Parallel()
+
+			apiServer := &envtest.Environment{CRDs: []*apiextensionsv1.CustomResourceDefinition{tt.crd}}
+
+			restCfg, err := apiServer.Start()
+			require.NoError(t, err)
+
+			t.Cleanup(func() { _ = apiServer.Stop() })
+
+			warnings := &warningRecorder{}
+			restCfg.WarningHandler = warnings
+
+			env := newReconcileEnvOn(t, restCfg, tt.clusterVersion, "served-version", map[string]string{
+				"environment": "production",
+				"take-along-label.capi-to-argocd.environment": "",
+			})
+
+			require.NoError(t, env.reconcile(nil))
+
+			// The label only reaches the ArgoCD secret when the Cluster was read.
+			assert.Equal(t, "production", env.argoSecretLabels(t)["environment"])
+			assert.Empty(t, warnings.recorded())
+		})
+	}
 }
 
 // The kubeconfig used by newReconcileEnv calls its cluster "kube-cluster-test",

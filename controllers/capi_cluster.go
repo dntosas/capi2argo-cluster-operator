@@ -22,6 +22,16 @@ var (
 //nolint:gosec
 const CapiClusterSecretType corev1.SecretType = "cluster.x-k8s.io/secret"
 
+const (
+	// capiClusterGroup and capiClusterKind identify the CAPI Cluster resource.
+	capiClusterGroup = "cluster.x-k8s.io"
+	capiClusterKind  = "Cluster"
+
+	// capiClusterNameLabel is the label CAPI sets on a kubeconfig secret to
+	// name the Cluster it belongs to.
+	capiClusterNameLabel = "cluster.x-k8s.io/cluster-name"
+)
+
 // CapiCluster is a representation of KubeConfig fields.
 type CapiCluster struct {
 	Name       string     `yaml:"name"`
@@ -96,7 +106,7 @@ func ValidateCapiSecret(s *corev1.Secret) error {
 			return ErrWrongSecretType
 		}
 
-		if _, ok := s.Labels["cluster.x-k8s.io/cluster-name"]; !ok {
+		if _, ok := s.Labels[capiClusterNameLabel]; !ok {
 			return ErrWrongSecretType
 		}
 	default:

@@ -18,9 +18,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -241,9 +242,7 @@ func (r *Capi2Argo) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 		return ctrl.Result{}, err
 	}
 
-	clusterObject := &clusterv1.Cluster{}
-
-	err = r.Get(ctx, types.NamespacedName{Name: capiSecret.Labels[clusterv1.ClusterNameLabel], Namespace: req.Namespace}, clusterObject)
+	clusterObject, err := r.getCluster(ctx, types.NamespacedName{Name: capiSecret.Labels[capiClusterNameLabel], Namespace: req.Namespace})
 	if err != nil {
 		if apierrors.IsNotFound(err) || apimeta.IsNoMatchError(err) {
 			log.Info("CAPI Cluster not found, cleaning up ArgoCD secret if exists")
@@ -380,6 +379,28 @@ func (r *Capi2Argo) SetupWithManager(mgr ctrl.Manager) error {
 			return ValidateCapiNaming(nn) && r.Config.IsNamespaceAllowed(obj.GetNamespace())
 		}))).
 		Complete(r)
+}
+
+// getCluster fetches the metadata of a CAPI Cluster.
+//
+// Name, labels and annotations are all the operator uses of a Cluster, and
+// they are the same in every API version. So the Cluster is read through the
+// version the API server prefers instead of a fixed one: v1beta2 where it is
+// served, v1beta1 on Cluster API releases before v1.11.
+func (r *Capi2Argo) getCluster(ctx context.Context, key types.NamespacedName) (*metav1.PartialObjectMetadata, error) {
+	mapping, err := r.RESTMapper().RESTMapping(schema.GroupKind{Group: capiClusterGroup, Kind: capiClusterKind})
+	if err != nil {
+		return nil, err
+	}
+
+	cluster := &metav1.PartialObjectMetadata{}
+	cluster.SetGroupVersionKind(mapping.GroupVersionKind)
+
+	if err := r.Get(ctx, key, cluster); err != nil {
+		return nil, err
+	}
+
+	return cluster, nil
 }
 
 // deleteArgoSecretByLabels finds and deletes an ArgoCD secret matching the given CAPI source labels.

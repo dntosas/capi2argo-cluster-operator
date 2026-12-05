@@ -11,7 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
 
@@ -80,7 +79,7 @@ type ArgoTLS struct {
 }
 
 // NewArgoCluster returns a new ArgoCluster constructed from CAPI resources.
-func NewArgoCluster(c *CapiCluster, s *corev1.Secret, cluster *clusterv1.Cluster, cfg *Config) (*ArgoCluster, error) {
+func NewArgoCluster(c *CapiCluster, s *corev1.Secret, cluster *metav1.PartialObjectMetadata, cfg *Config) (*ArgoCluster, error) {
 	log := ctrl.Log.WithName("argoCluster")
 
 	takeAlongLabels := map[string]string{}
@@ -129,7 +128,7 @@ func NewArgoCluster(c *CapiCluster, s *corev1.Secret, cluster *clusterv1.Cluster
 // A cluster that carries the label never gets the kubeconfig credentials: when
 // the value is not a known auth mode, or no exec provider is configured, an
 // error is returned so that nothing is written for that cluster.
-func buildArgoConfig(c *CapiCluster, cluster *clusterv1.Cluster, cfg *Config) (ArgoConfig, error) {
+func buildArgoConfig(c *CapiCluster, cluster *metav1.PartialObjectMetadata, cfg *Config) (ArgoConfig, error) {
 	caData := c.KubeConfig.Clusters[0].Cluster.CaData
 
 	mode, labelled := clusterAuthMode(cluster)
@@ -160,7 +159,7 @@ func buildArgoConfig(c *CapiCluster, cluster *clusterv1.Cluster, cfg *Config) (A
 
 // clusterAuthMode returns the value of the clusterAuthModeKey label and
 // whether the cluster carries that label at all.
-func clusterAuthMode(cluster *clusterv1.Cluster) (string, bool) {
+func clusterAuthMode(cluster *metav1.PartialObjectMetadata) (string, bool) {
 	if cluster == nil {
 		return "", false
 	}
@@ -188,7 +187,7 @@ func extractTakeAlongLabel(key string) (string, error) {
 }
 
 // validateClusterIgnoreLabel returns true when the cluster has the clusterIgnoreKey label.
-func validateClusterIgnoreLabel(cluster *clusterv1.Cluster) bool {
+func validateClusterIgnoreLabel(cluster *metav1.PartialObjectMetadata) bool {
 	if cluster == nil {
 		return false
 	}
@@ -228,7 +227,7 @@ func buildAutoLabelCopy(clusterLabels map[string]string) map[string]string {
 // buildTakeAlongLabels returns valid take-along labels from a cluster.
 // If Config.EnableAutoLabelCopy is true, it copies all non-system labels automatically.
 // Otherwise, it uses the take-along label mechanism via buildTakeAlongMap.
-func buildTakeAlongLabels(cluster *clusterv1.Cluster, cfg *Config) (map[string]string, []string) {
+func buildTakeAlongLabels(cluster *metav1.PartialObjectMetadata, cfg *Config) (map[string]string, []string) {
 	if cfg.EnableAutoLabelCopy {
 		return buildAutoLabelCopy(cluster.Labels), []string{}
 	}
@@ -308,7 +307,7 @@ func buildAutoAnnotationCopy(clusterAnnotations map[string]string) map[string]st
 // buildTakeAlongAnnotations returns valid take-along annotations from a cluster.
 // If Config.EnableAutoAnnotationCopy is true, it copies all non-system annotations automatically.
 // Otherwise, it uses the take-along annotation mechanism via buildTakeAlongMap.
-func buildTakeAlongAnnotations(cluster *clusterv1.Cluster, cfg *Config) (map[string]string, []string) {
+func buildTakeAlongAnnotations(cluster *metav1.PartialObjectMetadata, cfg *Config) (map[string]string, []string) {
 	if cfg.EnableAutoAnnotationCopy {
 		return buildAutoAnnotationCopy(cluster.Annotations), []string{}
 	}
