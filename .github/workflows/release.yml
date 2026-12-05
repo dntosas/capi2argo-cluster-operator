@@ -1,7 +1,7 @@
 ---
 name: "Cut Release"
 
-# Cuts a release when a PR merged into `main` carries exactly one
+# Cuts a release when a pull request merged into `main` carries exactly one
 # `release:patch|minor|major` label (or on manual dispatch with a bump):
 #   1. compute the next vX.Y.Z from the latest tag,
 #   2. bump Chart.yaml version/appVersion, values.yaml image.tag and the
@@ -16,15 +16,17 @@ name: "Cut Release"
 # API is the documented exception. Dispatching go-release at the tag ref
 # keeps the cosign signing identity at `go-release.yml@refs/tags/vX.Y.Z`.
 #
-# `pull_request_target` rather than `pull_request`: most contributions come
-# from forks, and `pull_request` runs for a fork only ever get a read-only
-# token, so the release could not be pushed. This is safe here because the
-# job only runs after the PR has been merged, uses this workflow file as it
-# is on `main`, and checks out `main` itself, never the PR head.
+# The trigger is the push that a merge produces, not a pull request event:
+# `pull_request` runs for forks only get a read-only token, and GitHub blocks
+# `pull_request_target` on public repositories by default. A push to `main`
+# always runs with this repository's own token, wherever the pull request
+# came from; the `plan` job then looks up the pull request behind the pushed
+# commit to read its labels. Pushes without a labelled pull request end
+# there. The release commit itself is created with GITHUB_TOKEN and so does
+# not start another run.
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -37,24 +39,62 @@ on:
 permissions:
   contents: read
 
-# One release at a time; a second labelled merge waits and then bumps from
-# the tag the first one created.
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
+  plan:
+    name: Decide whether to release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read  # read the labels of the merged pull request
+    outputs:
+      bump: ${{ steps.bump.outputs.bump }}
+    steps:
+      - name: Determine bump level
+        id: bump
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            bump="$INPUT_BUMP"
+          else
+            # release:* labels of the merged pull request(s) behind this commit
+            matches=$(gh api "repos/$REPO/commits/$SHA/pulls" \
+              --jq '[.[] | select(.merged_at != null) | .labels[].name | select(startswith("release:"))] | unique | .[]')
+            count=$(printf '%s\n' "$matches" | grep -c . || true)
+            if [[ "$count" -eq 0 ]]; then
+              echo "No release:* label on the pull request behind $SHA; nothing to release."
+              exit 0
+            fi
+            # exactly one release:* label, or fail loud so the author re-labels
+            if [[ "$count" -ne 1 ]]; then
+              echo "::error::expected exactly one release:* label, found: $(tr '\n' ' ' <<<"$matches")"
+              exit 1
+            fi
+            bump="${matches#release:}"
+          fi
+          case "$bump" in
+            patch|minor|major) ;;
+            *) echo "::error::unsupported bump level: $bump"; exit 1 ;;
+          esac
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+          echo "Bump level: $bump"
+
   release:
     name: Bump, tag and publish
-    if: >-
-      github.event_name == 'workflow_dispatch' || (
-        github.event.pull_request.merged == true && (
-          contains(github.event.pull_request.labels.*.name, 'release:patch') ||
-          contains(github.event.pull_request.labels.*.name, 'release:minor') ||
-          contains(github.event.pull_request.labels.*.name, 'release:major')
-        )
-      )
+    needs: plan
+    if: needs.plan.outputs.bump != ''
     runs-on: ubuntu-latest
+    # One release at a time; a second labelled merge waits and then bumps from
+    # the tag the first one created. Only this job takes the lock, so pushes
+    # that release nothing never queue behind a release.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write  # create the release commit and push the tag
       actions: write   # dispatch go-release.yml and helm-release.yml
@@ -72,38 +112,15 @@ jobs:
           go-version: '1.27'
           cache: false
 
-      - name: Determine bump level
-        id: bump
-        env:
-          EVENT: ${{ github.event_name }}
-          INPUT_BUMP: ${{ inputs.bump }}
-          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+      # The commit that triggered the run must be part of the main we release.
+      - name: Check the trigger is on main
+        if: github.event_name == 'push'
         run: |
           set -euo pipefail
-          if [[ "$EVENT" == "workflow_dispatch" ]]; then
-            bump="$INPUT_BUMP"
-          else
-            # exactly one release:* label, or fail loud so the author re-labels
-            matches=$(jq -r '.[] | select(startswith("release:"))' <<<"$LABELS" | sort -u)
-            count=$(printf '%s\n' "$matches" | grep -c . || true)
-            if [[ "$count" -ne 1 ]]; then
-              echo "::error::expected exactly one release:* label, found: ${matches:-none}"
-              exit 1
-            fi
-            bump="${matches#release:}"
-            # the merge must already be on the main we checked out
-            if ! git merge-base --is-ancestor "$MERGE_SHA" HEAD; then
-              echo "::error::merge commit $MERGE_SHA is not on main"
-              exit 1
-            fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" HEAD; then
+            echo "::error::commit $GITHUB_SHA is not on main"
+            exit 1
           fi
-          case "$bump" in
-            patch|minor|major) ;;
-            *) echo "::error::unsupported bump level: $bump"; exit 1 ;;
-          esac
-          echo "bump=$bump" >> "$GITHUB_OUTPUT"
-          echo "Bump level: $bump"
 
       - name: Configure git identity
         run: |
@@ -113,7 +130,7 @@ jobs:
       - name: Bump chart and image, commit, tag, push
         id: tag
         env:
-          BUMP: ${{ steps.bump.outputs.bump }}
+          BUMP: ${{ needs.plan.outputs.bump }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SKIP_BRANCH_CHECKS: "1"  # actions/checkout leaves HEAD detached
           RELEASE_COMMIT_VIA_API: "1"      # main requires signed commits; GitHub signs API commits
