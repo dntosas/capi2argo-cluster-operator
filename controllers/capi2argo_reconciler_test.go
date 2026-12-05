@@ -403,7 +403,17 @@ func TestParseExecProviderConfig(t *testing.T) {
 			false,
 		},
 		{"invalid JSON", `{"command":`, nil, true},
-		{"unknown field", `{"command":"x","apiVersion":"v1","comand":"y"}`, nil, true},
+		{"unknown field", `{"command":"x","apiVersion":"client.authentication.k8s.io/v1","comand":"y"}`, nil, true},
+		{"data after the config", `{"command":"x","apiVersion":"client.authentication.k8s.io/v1"} garbage`, nil, true},
+		{"second config after the first", `{"command":"x","apiVersion":"client.authentication.k8s.io/v1"}{"command":"y","apiVersion":"client.authentication.k8s.io/v1"}`, nil, true},
+		{"closing brace after the config", `{"command":"x","apiVersion":"client.authentication.k8s.io/v1"}}`, nil, true},
+		{"unsupported apiVersion", `{"command":"x","apiVersion":"client.authentication.k8s.io/v1alpha1"}`, nil, true},
+		{
+			"v1beta1 apiVersion",
+			`{"command":"x","apiVersion":"client.authentication.k8s.io/v1beta1"}`,
+			&ArgoExecProviderConfig{Command: "x", APIVersion: "client.authentication.k8s.io/v1beta1"},
+			false,
+		},
 		{"missing command", `{"apiVersion":"client.authentication.k8s.io/v1"}`, nil, true},
 		{"missing apiVersion", `{"command":"/bin/sh"}`, nil, true},
 	}

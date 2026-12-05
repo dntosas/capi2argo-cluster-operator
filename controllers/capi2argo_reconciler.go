@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"time"
@@ -57,6 +58,13 @@ type Config struct {
 	ExecProviderConfig *ArgoExecProviderConfig
 }
 
+// Exec credential API versions that the Kubernetes client used by ArgoCD
+// can run. Any other version fails when ArgoCD connects to the cluster.
+const (
+	execAPIVersionV1      = "client.authentication.k8s.io/v1"
+	execAPIVersionV1beta1 = "client.authentication.k8s.io/v1beta1"
+)
+
 // Sentinel errors for exec provider configuration.
 var (
 	ErrInvalidExecProviderConfig = errors.New("invalid exec provider config")
@@ -93,8 +101,9 @@ func LoadConfigFromEnv() (Config, error) {
 }
 
 // parseExecProviderConfig decodes the JSON exec provider config. An empty or
-// "{}" input returns nil (exec auth disabled). Unknown fields are rejected so
-// a typo fails at startup instead of producing a broken ArgoCD secret.
+// "{}" input returns nil (exec auth disabled). Unknown fields, trailing data
+// and unsupported API versions are rejected so a mistake fails at startup
+// instead of producing a broken ArgoCD secret.
 func parseExecProviderConfig(raw string) (*ArgoExecProviderConfig, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || raw == "{}" || raw == "null" {
@@ -109,8 +118,18 @@ func parseExecProviderConfig(raw string) (*ArgoExecProviderConfig, error) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidExecProviderConfig, err)
 	}
 
+	// Decode stops after the first JSON value, so make sure nothing follows it.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: unexpected data after the JSON object", ErrInvalidExecProviderConfig)
+	}
+
 	if c.Command == "" || c.APIVersion == "" {
 		return nil, fmt.Errorf("%w: command and apiVersion are required", ErrInvalidExecProviderConfig)
+	}
+
+	if c.APIVersion != execAPIVersionV1 && c.APIVersion != execAPIVersionV1beta1 {
+		return nil, fmt.Errorf("%w: apiVersion must be %s or %s, got %q",
+			ErrInvalidExecProviderConfig, execAPIVersionV1, execAPIVersionV1beta1, c.APIVersion)
 	}
 
 	return &c, nil
