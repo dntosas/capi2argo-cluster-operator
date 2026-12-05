@@ -120,3 +120,13 @@ Return the capi2argo-cluster-operator namespace to use
     {{ .Values.namespace }}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Return "true" when leader election is enabled.
+leaderElect is still honoured: the deployment used to read that key instead of leaderElection.
+*/}}
+{{- define "capi2argo-cluster-operator.leaderElection" -}}
+{{- if or .Values.leaderElection .Values.leaderElect -}}
+true
+{{- end -}}
+{{- end -}}
