@@ -9,6 +9,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -63,6 +64,12 @@ type ArgoExecProviderConfig struct {
 	Env         map[string]string `json:"env,omitempty"`
 	APIVersion  string            `json:"apiVersion,omitempty"`
 	InstallHint string            `json:"installHint,omitempty"`
+
+	// ProvideClusterInfo passes the server URL and CA of the cluster to the
+	// command in KUBERNETES_EXEC_INFO, and Config is handed to it as cluster
+	// config. ArgoCD supports both since 3.5; older versions ignore them.
+	ProvideClusterInfo bool                  `json:"provideClusterInfo,omitempty"`
+	Config             *runtime.RawExtension `json:"config,omitempty"`
 }
 
 // ArgoTLS represents Argo Cluster.JSON.config.tlsClientConfig.

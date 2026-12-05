@@ -804,6 +804,29 @@ func TestConvertToSecretWithExecProvider(t *testing.T) {
 		string(s.Data["config"]))
 }
 
+func TestExecProviderConfigKeepsClusterInfoFields(t *testing.T) {
+	t.Parallel()
+
+	execCfg, err := parseExecProviderConfig(
+		`{"command":"/bin/sh","apiVersion":"client.authentication.k8s.io/v1","provideClusterInfo":true,"config":{"audience":"workload"}}`)
+	require.NoError(t, err)
+
+	ca := "Y2E="
+
+	a := MockArgoCluster(true, &Config{ArgoNamespace: "argocd"})
+	a.ClusterConfig = ArgoConfig{
+		TLSClientConfig:    &ArgoTLS{CaData: &ca},
+		ExecProviderConfig: execCfg,
+	}
+
+	s, err := a.ConvertToSecret()
+	require.NoError(t, err)
+
+	assert.JSONEq(t,
+		`{"tlsClientConfig":{"caData":"Y2E="},"execProviderConfig":{"command":"/bin/sh","apiVersion":"client.authentication.k8s.io/v1","provideClusterInfo":true,"config":{"audience":"workload"}}}`,
+		string(s.Data["config"]))
+}
+
 func TestSentinelErrors(t *testing.T) {
 	t.Parallel()
 

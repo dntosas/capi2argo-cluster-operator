@@ -263,6 +263,8 @@ execProviderConfig:
   apiVersion: client.authentication.k8s.io/v1
 ```
 
+`execProviderConfig` takes the fields of ArgoCD's own `execProviderConfig`: `command`, `args`, `env`, `apiVersion` and `installHint`, plus `provideClusterInfo` and `config` on ArgoCD 3.5 or later. `command` and `apiVersion` are required.
+
 Then label each `Cluster` that should use it:
 
 ```yaml
