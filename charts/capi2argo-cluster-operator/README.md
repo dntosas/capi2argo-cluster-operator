@@ -1,6 +1,6 @@
 # capi2argo-cluster-operator
 
-![Version: 1.5.5](https://img.shields.io/badge/Version-0.1.13-informational?style=flat-square) ![AppVersion: 1.5.0](https://img.shields.io/badge/AppVersion-0.1.13-informational?style=flat-square)
+![Version: 2.0.0](https://img.shields.io/badge/Version-2.0.0-informational?style=flat-square) ![AppVersion: 2.0.0](https://img.shields.io/badge/AppVersion-2.0.0-informational?style=flat-square)
 
 Capi-2-Argo Cluster Operator (CACO) converts ClusterAPI Cluster credentials into ArgoCD Cluster definitions and keep them synchronized.
 
@@ -52,7 +52,7 @@ Capi-2-Argo Cluster Operator (CACO) converts ClusterAPI Cluster credentials into
 | image.pullSecrets | list | `[]` |  |
 | image.registry | string | `"ghcr.io"` |  |
 | image.repository | string | `"dntosas/capi2argo-cluster-operator"` |  |
-| image.tag | string | `"v0.1.13"` |  |
+| image.tag | string | `"v2.0.0"` |  |
 | initContainers | list | `[]` |  |
 | kubeVersion | string | `""` |  |
 | leaderElection | bool | `false` | Run with leader election so that only one replica is active at a time. Enable it when `replicaCount` is greater than 1 |
