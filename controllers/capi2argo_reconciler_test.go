@@ -141,8 +141,8 @@ func TestReconcile(t *testing.T) {
 	}
 }
 
-// authModeClusterName is the CAPI cluster reconciled by the auth mode tests.
-const authModeClusterName = "workload"
+// reconcileEnvClusterName is the CAPI cluster created by newReconcileEnv.
+const reconcileEnvClusterName = "workload"
 
 // authModeExecProviderJSON is authModeExecProvider as ArgoCD reads it from the secret.
 const authModeExecProviderJSON = `{"command":"/bin/sh","args":["-c","cat /var/run/token"],"apiVersion":"client.authentication.k8s.io/v1"}`
@@ -162,15 +162,15 @@ type argoSecretConfig struct {
 	ExecProviderConfig json.RawMessage   `json:"execProviderConfig"`
 }
 
-// authModeEnv is a CAPI cluster whose kubeconfig holds a client certificate,
+// reconcileEnv is a CAPI cluster whose kubeconfig holds a client certificate,
 // living in namespaces of its own.
-type authModeEnv struct {
+type reconcileEnv struct {
 	client        client.Client
 	capiNamespace string
 	argoNamespace string
 }
 
-func newAuthModeEnv(t *testing.T, name string, clusterLabels map[string]string) *authModeEnv {
+func newReconcileEnv(t *testing.T, name string, clusterLabels map[string]string) *reconcileEnv {
 	t.Helper()
 
 	// The manager client reads from a cache that lags behind writes. These
@@ -178,7 +178,7 @@ func newAuthModeEnv(t *testing.T, name string, clusterLabels map[string]string) 
 	c, err := client.New(testRestCfg, client.Options{Scheme: scheme.Scheme})
 	require.NoError(t, err)
 
-	env := &authModeEnv{client: c, capiNamespace: name, argoNamespace: name + "-argocd"}
+	env := &reconcileEnv{client: c, capiNamespace: name, argoNamespace: name + "-argocd"}
 	ctx := context.Background()
 
 	for _, ns := range []string{env.capiNamespace, env.argoNamespace} {
@@ -186,49 +186,69 @@ func newAuthModeEnv(t *testing.T, name string, clusterLabels map[string]string) 
 	}
 
 	require.NoError(t, c.Create(ctx, &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{
-		Name:      authModeClusterName,
+		Name:      reconcileEnvClusterName,
 		Namespace: env.capiNamespace,
 		Labels:    clusterLabels,
 	}}))
-	require.NoError(t, c.Create(ctx, MockCapiCertSecret(authModeClusterName, env.capiNamespace)))
+	require.NoError(t, c.Create(ctx, MockCapiCertSecret(reconcileEnvClusterName, env.capiNamespace)))
 
 	return env
 }
 
-// reconcile runs one reconciliation with the given exec provider config.
-func (e *authModeEnv) reconcile(execCfg *ArgoExecProviderConfig) error {
+// reconcileWith runs one reconciliation with cfg, writing to the ArgoCD
+// namespace of this environment.
+func (e *reconcileEnv) reconcileWith(cfg Config) error {
+	cfg.ArgoNamespace = e.argoNamespace
+
 	r := &Capi2Argo{
 		Client: e.client,
 		Log:    testLog,
 		Scheme: scheme.Scheme,
-		Config: Config{ArgoNamespace: e.argoNamespace, ExecProviderConfig: execCfg},
+		Config: cfg,
 	}
 
-	_, err := r.Reconcile(context.Background(), MockReconcileReq(authModeClusterName+"-kubeconfig", e.capiNamespace))
+	_, err := r.Reconcile(context.Background(), MockReconcileReq(reconcileEnvClusterName+"-kubeconfig", e.capiNamespace))
 
 	return err
 }
 
-func (e *authModeEnv) setClusterLabels(t *testing.T, labels map[string]string) {
+// reconcile runs one reconciliation with the given exec provider config.
+func (e *reconcileEnv) reconcile(execCfg *ArgoExecProviderConfig) error {
+	return e.reconcileWith(Config{ExecProviderConfig: execCfg})
+}
+
+// argoClusterName returns the cluster name ArgoCD reads from the secret secretName.
+func (e *reconcileEnv) argoClusterName(t *testing.T, secretName string) string {
+	t.Helper()
+
+	var secret corev1.Secret
+
+	key := types.NamespacedName{Name: secretName, Namespace: e.argoNamespace}
+	require.NoError(t, e.client.Get(context.Background(), key, &secret))
+
+	return string(secret.Data["name"])
+}
+
+func (e *reconcileEnv) setClusterLabels(t *testing.T, labels map[string]string) {
 	t.Helper()
 
 	ctx := context.Background()
 
 	var cluster clusterv1.Cluster
 
-	require.NoError(t, e.client.Get(ctx, types.NamespacedName{Name: authModeClusterName, Namespace: e.capiNamespace}, &cluster))
+	require.NoError(t, e.client.Get(ctx, types.NamespacedName{Name: reconcileEnvClusterName, Namespace: e.capiNamespace}, &cluster))
 
 	cluster.Labels = labels
 
 	require.NoError(t, e.client.Update(ctx, &cluster))
 }
 
-func (e *authModeEnv) argoSecretConfig(t *testing.T) argoSecretConfig {
+func (e *reconcileEnv) argoSecretConfig(t *testing.T) argoSecretConfig {
 	t.Helper()
 
 	var secret corev1.Secret
 
-	key := types.NamespacedName{Name: "cluster-" + authModeClusterName, Namespace: e.argoNamespace}
+	key := types.NamespacedName{Name: "cluster-" + reconcileEnvClusterName, Namespace: e.argoNamespace}
 	require.NoError(t, e.client.Get(context.Background(), key, &secret))
 
 	var cfg argoSecretConfig
@@ -259,7 +279,7 @@ func TestReconcileSwitchesAuthModeWithClusterLabel(t *testing.T) {
 	t.Parallel()
 
 	execLabel := map[string]string{"auth-mode.capi-to-argocd": "exec"}
-	env := newAuthModeEnv(t, "authmode-switch", execLabel)
+	env := newReconcileEnv(t, "authmode-switch", execLabel)
 
 	require.NoError(t, env.reconcile(authModeExecProvider()))
 	assertExecAuth(t, env.argoSecretConfig(t))
@@ -294,7 +314,7 @@ func TestReconcileKeepsSecretWhenExecAuthCannotBeApplied(t *testing.T) {
 		t.Run(tt.testName, func(t *testing.T) {
 			t.Parallel()
 
-			env := newAuthModeEnv(t, tt.namespace, execLabel)
+			env := newReconcileEnv(t, tt.namespace, execLabel)
 
 			require.NoError(t, env.reconcile(authModeExecProvider()))
 			assertExecAuth(t, env.argoSecretConfig(t))
@@ -310,16 +330,86 @@ func TestReconcileKeepsSecretWhenExecAuthCannotBeApplied(t *testing.T) {
 func TestReconcileCreatesNoSecretWhenExecAuthCannotBeApplied(t *testing.T) {
 	t.Parallel()
 
-	env := newAuthModeEnv(t, "authmode-nosecret", map[string]string{"auth-mode.capi-to-argocd": "exec"})
+	env := newReconcileEnv(t, "authmode-nosecret", map[string]string{"auth-mode.capi-to-argocd": "exec"})
 
 	require.ErrorIs(t, env.reconcile(nil), ErrExecProviderNotConfigured)
 
 	var secret corev1.Secret
 
-	key := types.NamespacedName{Name: "cluster-" + authModeClusterName, Namespace: env.argoNamespace}
+	key := types.NamespacedName{Name: "cluster-" + reconcileEnvClusterName, Namespace: env.argoNamespace}
 	err := env.client.Get(context.Background(), key, &secret)
 
 	assert.True(t, apierrors.IsNotFound(err), "expected no ArgoCD secret, got err=%v", err)
+}
+
+// The kubeconfig used by newReconcileEnv calls its cluster "kube-cluster-test",
+// while the CAPI cluster it belongs to is called "workload".
+func TestReconcileArgoClusterName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		testName       string
+		namespace      string
+		config         Config
+		expectedSecret string
+		expectedName   string
+	}{
+		{"kubeconfig cluster name by default", "clustername-default", Config{}, "cluster-workload", "kube-cluster-test"},
+		{"CAPI cluster name when enabled", "clustername-capi", Config{EnableCapiClusterName: true}, "cluster-workload", "workload"},
+		{
+			"CAPI cluster name with namespace prefix",
+			"clustername-namespaced",
+			Config{EnableCapiClusterName: true, EnableNamespacedNames: true},
+			"cluster-clustername-namespaced-workload",
+			"clustername-namespaced-workload",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.testName, func(t *testing.T) {
+			t.Parallel()
+
+			env := newReconcileEnv(t, tt.namespace, nil)
+
+			require.NoError(t, env.reconcileWith(tt.config))
+			assert.Equal(t, tt.expectedName, env.argoClusterName(t, tt.expectedSecret))
+		})
+	}
+}
+
+func TestReconcileRenamesArgoClusterWhenCapiClusterNameIsEnabled(t *testing.T) {
+	t.Parallel()
+
+	env := newReconcileEnv(t, "clustername-toggle", nil)
+
+	require.NoError(t, env.reconcileWith(Config{}))
+	assert.Equal(t, "kube-cluster-test", env.argoClusterName(t, "cluster-workload"))
+
+	require.NoError(t, env.reconcileWith(Config{EnableCapiClusterName: true}))
+	assert.Equal(t, "workload", env.argoClusterName(t, "cluster-workload"))
+}
+
+func TestLoadConfigFromEnvCapiClusterName(t *testing.T) {
+	tests := []struct {
+		testName string
+		value    string
+		expected bool
+	}{
+		{"disabled when unset", "", false},
+		{"enabled by true", "true", true},
+		{"disabled by false", "false", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.testName, func(t *testing.T) {
+			t.Setenv("ENABLE_CAPI_CLUSTER_NAME", tt.value)
+
+			cfg, err := LoadConfigFromEnv()
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.expected, cfg.EnableCapiClusterName)
+		})
+	}
 }
 
 func TestValidateObjectOwner(t *testing.T) {
