@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"strconv"
 	"time"
 
@@ -34,7 +35,8 @@ type Config struct {
 	ArgoNamespace string
 
 	// AllowedNamespaces limits the controller to watch secrets only in the
-	// listed namespaces. An empty slice means all namespaces are watched.
+	// namespaces matching one of these names or shell patterns ("team-*").
+	// An empty slice means all namespaces are watched.
 	AllowedNamespaces []string
 
 	// EnableGarbageCollection enables deletion of ArgoCD secrets when the
@@ -75,6 +77,7 @@ var (
 	ErrInvalidExecProviderConfig = errors.New("invalid exec provider config")
 	ErrExecProviderNotConfigured = errors.New("cluster requests exec auth but no exec provider config is set")
 	ErrUnknownAuthMode           = errors.New("unknown auth mode")
+	ErrInvalidNamespacePattern   = errors.New("invalid namespace pattern")
 )
 
 // LoadConfigFromEnv builds a Config from environment variables with sensible defaults.
@@ -95,9 +98,14 @@ func LoadConfigFromEnv() (Config, error) {
 		return Config{}, err
 	}
 
+	allowedNamespaces := parseNamespaceList(os.Getenv("ALLOWED_NAMESPACES"))
+	if err := validateNamespacePatterns(allowedNamespaces); err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		ArgoNamespace:            argoNS,
-		AllowedNamespaces:        parseNamespaceList(os.Getenv("ALLOWED_NAMESPACES")),
+		AllowedNamespaces:        allowedNamespaces,
 		EnableGarbageCollection:  gc,
 		EnableNamespacedNames:    ns,
 		EnableAutoLabelCopy:      al,
@@ -166,14 +174,39 @@ func parseNamespaceList(raw string) []string {
 	return result
 }
 
-// IsNamespaceAllowed returns true if the namespace is in the allowed list,
-// or if no namespace filtering is configured (empty AllowedNamespaces).
+// validateNamespacePatterns reports the first entry that is not a well-formed
+// pattern, so that a mistake stops the operator instead of silently matching
+// no namespace.
+func validateNamespacePatterns(patterns []string) error {
+	for _, pattern := range patterns {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return fmt.Errorf("%w %q: %w", ErrInvalidNamespacePattern, pattern, err)
+		}
+	}
+
+	return nil
+}
+
+// IsNamespaceAllowed returns true if the namespace matches an entry of
+// AllowedNamespaces, or if no namespace filtering is configured (empty
+// AllowedNamespaces).
+//
+// Entries are shell patterns as understood by path.Match: "*" stands for any
+// run of characters and "?" for a single one. Namespace names cannot contain
+// those characters, so an entry without them matches that namespace only.
 func (c *Config) IsNamespaceAllowed(namespace string) bool {
 	if len(c.AllowedNamespaces) == 0 {
 		return true
 	}
 
-	return slices.Contains(c.AllowedNamespaces, namespace)
+	for _, pattern := range c.AllowedNamespaces {
+		// A malformed pattern matches nothing; LoadConfigFromEnv rejects it at startup.
+		if matched, err := path.Match(pattern, namespace); err == nil && matched {
+			return true
+		}
+	}
+
+	return false
 }
 
 // Capi2Argo reconciles a Secret object.

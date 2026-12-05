@@ -604,6 +604,38 @@ func TestParseExecProviderConfig(t *testing.T) {
 	}
 }
 
+func TestLoadConfigFromEnvAllowedNamespaces(t *testing.T) {
+	tests := []struct {
+		testName    string
+		value       string
+		expected    []string
+		expectedErr error
+	}{
+		{"unset allows every namespace", "", nil, nil},
+		{"exact names", "team-a,production", []string{"team-a", "production"}, nil},
+		{"patterns and exact names", "cluster-*, argocd ,team-?", []string{"cluster-*", "argocd", "team-?"}, nil},
+		{"unterminated character class", "cluster-[", nil, ErrInvalidNamespacePattern},
+		{"malformed pattern after a valid one", "team-a,cluster-*[", nil, ErrInvalidNamespacePattern},
+		{"trailing escape character", `cluster-\`, nil, ErrInvalidNamespacePattern},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.testName, func(t *testing.T) {
+			t.Setenv("ALLOWED_NAMESPACES", tt.value)
+
+			cfg, err := LoadConfigFromEnv()
+			if tt.expectedErr != nil {
+				require.ErrorIs(t, err, tt.expectedErr)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, cfg.AllowedNamespaces)
+		})
+	}
+}
+
 func TestIsNamespaceAllowed(t *testing.T) {
 	t.Parallel()
 
@@ -619,6 +651,19 @@ func TestIsNamespaceAllowed(t *testing.T) {
 		{"namespace not in allowed list", []string{"ns1", "ns2"}, "ns3", false},
 		{"single allowed namespace matches", []string{"prod"}, "prod", true},
 		{"single allowed namespace rejects", []string{"prod"}, "staging", false},
+		{"exact name does not match a longer namespace", []string{"prod"}, "prod-eu", false},
+		{"asterisk matches any suffix", []string{"cluster-*"}, "cluster-eu-west", true},
+		{"asterisk matches an empty suffix", []string{"cluster-*"}, "cluster-", true},
+		{"pattern rejects a namespace without the prefix", []string{"cluster-*"}, "team-a", false},
+		{"pattern has to match the whole namespace", []string{"cluster-*"}, "my-cluster-eu", false},
+		{"asterisk in the middle", []string{"team-*-prod"}, "team-payments-prod", true},
+		{"asterisk in the middle rejects another suffix", []string{"team-*-prod"}, "team-payments-dev", false},
+		{"question mark matches one character", []string{"team-?"}, "team-a", true},
+		{"question mark does not match two characters", []string{"team-?"}, "team-ab", false},
+		{"pattern next to an exact name", []string{"argocd", "cluster-*"}, "cluster-1", true},
+		{"exact name next to a pattern", []string{"argocd", "cluster-*"}, "argocd", true},
+		{"asterisk alone allows every namespace", []string{"*"}, "anything", true},
+		{"malformed pattern allows nothing", []string{"cluster-["}, "cluster-[", false},
 	}
 
 	for _, tt := range tests {
