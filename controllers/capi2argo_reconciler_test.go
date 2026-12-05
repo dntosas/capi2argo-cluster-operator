@@ -2,14 +2,18 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -34,7 +38,10 @@ var (
 	testLog       = ctrl.Log.WithName("test")
 	testNamespace = "test"
 	testConfig    = Config{
-		ArgoNamespace:           "argocd",
+		ArgoNamespace: "argocd",
+		// Keep the controller started in TestMain out of the namespaces that
+		// other tests reconcile with their own configuration.
+		AllowedNamespaces:       []string{testNamespace},
 		EnableGarbageCollection: false,
 		EnableNamespacedNames:   false,
 		EnableAutoLabelCopy:     false,
@@ -47,7 +54,9 @@ func TestMain(m *testing.M) {
 	// Register ClusterAPI types in the test scheme so the client can work with Cluster objects.
 	utilruntime.Must(clusterv1.AddToScheme(scheme.Scheme))
 
-	testEnv = &envtest.Environment{}
+	testEnv = &envtest.Environment{
+		CRDs: []*apiextensionsv1.CustomResourceDefinition{MockClusterCRD()},
+	}
 
 	var err error
 
@@ -128,6 +137,138 @@ func TestReconcile(t *testing.T) {
 			}
 		})
 	}
+}
+
+// authModeClusterName is the CAPI cluster reconciled by the auth mode tests.
+const authModeClusterName = "workload"
+
+// authModeExecProviderJSON is authModeExecProvider as ArgoCD reads it from the secret.
+const authModeExecProviderJSON = `{"command":"/bin/sh","args":["-c","cat /var/run/token"],"apiVersion":"client.authentication.k8s.io/v1"}`
+
+func authModeExecProvider() *ArgoExecProviderConfig {
+	return &ArgoExecProviderConfig{
+		Command:    "/bin/sh",
+		Args:       []string{"-c", "cat /var/run/token"},
+		APIVersion: "client.authentication.k8s.io/v1",
+	}
+}
+
+// argoSecretConfig is the decoded "config" key of an ArgoCD cluster secret.
+type argoSecretConfig struct {
+	TLSClientConfig    map[string]string `json:"tlsClientConfig"`
+	BearerToken        *string           `json:"bearerToken"`
+	ExecProviderConfig json.RawMessage   `json:"execProviderConfig"`
+}
+
+// authModeEnv is a CAPI cluster whose kubeconfig holds a client certificate,
+// living in namespaces of its own.
+type authModeEnv struct {
+	client        client.Client
+	capiNamespace string
+	argoNamespace string
+}
+
+func newAuthModeEnv(t *testing.T, name string, clusterLabels map[string]string) *authModeEnv {
+	t.Helper()
+
+	// The manager client reads from a cache that lags behind writes. These
+	// tests read back what Reconcile just wrote, so they use a direct client.
+	c, err := client.New(testRestCfg, client.Options{Scheme: scheme.Scheme})
+	require.NoError(t, err)
+
+	env := &authModeEnv{client: c, capiNamespace: name, argoNamespace: name + "-argocd"}
+	ctx := context.Background()
+
+	for _, ns := range []string{env.capiNamespace, env.argoNamespace} {
+		require.NoError(t, c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}))
+	}
+
+	require.NoError(t, c.Create(ctx, &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{
+		Name:      authModeClusterName,
+		Namespace: env.capiNamespace,
+		Labels:    clusterLabels,
+	}}))
+	require.NoError(t, c.Create(ctx, MockCapiCertSecret(authModeClusterName, env.capiNamespace)))
+
+	return env
+}
+
+// reconcile runs one reconciliation with the given exec provider config.
+func (e *authModeEnv) reconcile(execCfg *ArgoExecProviderConfig) error {
+	r := &Capi2Argo{
+		Client: e.client,
+		Log:    testLog,
+		Scheme: scheme.Scheme,
+		Config: Config{ArgoNamespace: e.argoNamespace, ExecProviderConfig: execCfg},
+	}
+
+	_, err := r.Reconcile(context.Background(), MockReconcileReq(authModeClusterName+"-kubeconfig", e.capiNamespace))
+
+	return err
+}
+
+func (e *authModeEnv) setClusterLabels(t *testing.T, labels map[string]string) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	var cluster clusterv1.Cluster
+
+	require.NoError(t, e.client.Get(ctx, types.NamespacedName{Name: authModeClusterName, Namespace: e.capiNamespace}, &cluster))
+
+	cluster.Labels = labels
+
+	require.NoError(t, e.client.Update(ctx, &cluster))
+}
+
+func (e *authModeEnv) argoSecretConfig(t *testing.T) argoSecretConfig {
+	t.Helper()
+
+	var secret corev1.Secret
+
+	key := types.NamespacedName{Name: "cluster-" + authModeClusterName, Namespace: e.argoNamespace}
+	require.NoError(t, e.client.Get(context.Background(), key, &secret))
+
+	var cfg argoSecretConfig
+
+	require.NoError(t, json.Unmarshal(secret.Data["config"], &cfg))
+
+	return cfg
+}
+
+func assertExecAuth(t *testing.T, got argoSecretConfig) {
+	t.Helper()
+
+	assert.Equal(t, []string{"caData"}, slices.Sorted(maps.Keys(got.TLSClientConfig)))
+	assert.Nil(t, got.BearerToken)
+	assert.JSONEq(t, authModeExecProviderJSON, string(got.ExecProviderConfig))
+}
+
+func assertKubeconfigAuth(t *testing.T, got argoSecretConfig) {
+	t.Helper()
+
+	assert.Equal(t, []string{"caData", "certData", "keyData"}, slices.Sorted(maps.Keys(got.TLSClientConfig)))
+	// client-key-data of tests/capi-kubeconfig.yaml.
+	assert.Equal(t, "dGVzdGVyCg==", got.TLSClientConfig["keyData"])
+	assert.Empty(t, string(got.ExecProviderConfig))
+}
+
+func TestReconcileSwitchesAuthModeWithClusterLabel(t *testing.T) {
+	t.Parallel()
+
+	execLabel := map[string]string{"auth-mode.capi-to-argocd": "exec"}
+	env := newAuthModeEnv(t, "authmode-switch", execLabel)
+
+	require.NoError(t, env.reconcile(authModeExecProvider()))
+	assertExecAuth(t, env.argoSecretConfig(t))
+
+	env.setClusterLabels(t, nil)
+	require.NoError(t, env.reconcile(authModeExecProvider()))
+	assertKubeconfigAuth(t, env.argoSecretConfig(t))
+
+	env.setClusterLabels(t, execLabel)
+	require.NoError(t, env.reconcile(authModeExecProvider()))
+	assertExecAuth(t, env.argoSecretConfig(t))
 }
 
 func TestValidateObjectOwner(t *testing.T) {
