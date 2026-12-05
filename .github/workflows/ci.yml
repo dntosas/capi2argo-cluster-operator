@@ -46,3 +46,15 @@ jobs:
 
       - name: Run go test
         run: make test
+
+      # A broken upload fails the build on main, so the coverage badge cannot
+      # go stale unnoticed. Pull requests from forks have no token and are
+      # not blocked by it.
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./cover.out
+          disable_search: true
+          flags: unittests
+          fail_ci_if_error: ${{ github.event_name == 'push' }}
