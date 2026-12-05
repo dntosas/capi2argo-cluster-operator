@@ -76,7 +76,7 @@ spec:
             {{- if .Values.dryRun }}
             - --dry-run
             {{- end }}
-            {{- if .Values.leaderElect }}
+            {{- if include "capi2argo-cluster-operator.leaderElection" . }}
             - --leader-elect
             {{- end }}
             {{- range $key, $value := .Values.extraArgs }}

@@ -54,7 +54,7 @@ Capi-2-Argo Cluster Operator (CACO) converts ClusterAPI Cluster credentials into
 | image.tag | string | `"v0.1.13"` |  |
 | initContainers | list | `[]` |  |
 | kubeVersion | string | `""` |  |
-| leaderElection | bool | `false` |  |
+| leaderElection | bool | `false` | Run with leader election so that only one replica is active at a time. Enable it when `replicaCount` is greater than 1 |
 | lifecycleHooks | object | `{}` |  |
 | livenessProbe.enabled | bool | `true` |  |
 | livenessProbe.failureThreshold | int | `8` |  |

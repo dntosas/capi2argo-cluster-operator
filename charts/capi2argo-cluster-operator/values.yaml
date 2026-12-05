@@ -35,6 +35,7 @@ execProviderConfig: {}
 dryRun: false
 debugMode: false
 syncDuration: 60s
+# -- Run with leader election so that only one replica is active at a time. Enable it when `replicaCount` is greater than 1
 leaderElection: false
 extraArgs: {}
 extraEnvVars: []
