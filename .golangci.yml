@@ -3,7 +3,11 @@ linters:
   default: fast
   enable:
     - gosec
+    - wsl_v5
   disable:
+    # Deprecated, replaced by wsl_v5 and gomodguard_v2.
+    - wsl
+    - gomodguard
     - godox
     - lll
     - depguard
@@ -29,3 +33,10 @@ linters:
       min-complexity: 35
     nestif:
       min-complexity: 9
+  exclusions:
+    rules:
+      # Label keys and fixture names such as "cluster-secret-name" are not credentials.
+      - path: _test\.go
+        linters:
+          - gosec
+        text: G101
