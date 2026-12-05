@@ -92,7 +92,7 @@ CACO is configured through environment variables (set via Helm values):
 | Environment Variable | Helm Value | Default | Description |
 |---|---|---|---|
 | `ARGOCD_NAMESPACE` | `argoCDNamespace` | `argocd` | Namespace where ArgoCD cluster secrets are created |
-| `ALLOWED_NAMESPACES` | `allowedNamespaces` | `""` (all) | Comma-separated list of namespaces to watch. Empty means all namespaces |
+| `ALLOWED_NAMESPACES` | `allowedNamespaces` | `""` (all) | Comma-separated list of namespaces to watch. Entries can be patterns such as `team-*`. Empty means all namespaces |
 | `ENABLE_GARBAGE_COLLECTION` | `garbageCollectionEnabled` | `false` | Delete ArgoCD secrets when the corresponding CAPI secret is deleted |
 | `ENABLE_NAMESPACED_NAMES` | `namespacedNamesEnabled` | `false` | Prepend cluster namespace to ArgoCD secret names to avoid collisions |
 | `ENABLE_AUTO_LABEL_COPY` | *(via `extraEnvVars`)* | `false` | Automatically copy all non-system labels from CAPI Cluster to ArgoCD secret |
@@ -129,6 +129,15 @@ Or via environment variable:
 ```bash
 ALLOWED_NAMESPACES=team-a,team-b,production
 ```
+
+Entries can also be patterns, where `*` stands for any run of characters and `?` for a single one:
+
+```yaml
+# values.yaml
+allowedNamespaces: "cluster-*,argocd"
+```
+
+This watches `argocd` and every namespace whose name starts with `cluster-`. An entry without those characters matches that one namespace only. Patterns follow the syntax of Go's [`path.Match`](https://pkg.go.dev/path#Match), so character classes such as `team-[ab]` work as well. A malformed pattern stops the operator at startup.
 
 Secrets in namespaces not in the list are ignored entirely (they don't even trigger reconciliation).
 
