@@ -110,6 +110,8 @@ CACO is configured through environment variables (set via Helm values):
 | `--debug` | `false` | Enable debug logging |
 | `--dry-run` | `false` | Run without making changes |
 
+With the Helm chart, set `leaderElection: true` to pass `--leader-elect` and create the Role it needs in the release namespace. Enable it whenever `replicaCount` is greater than 1.
+
 ## Features
 
 ### Namespace Filtering

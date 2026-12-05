@@ -1,0 +1,16 @@
+{{- if and .Values.rbac.create (include "capi2argo-cluster-operator.leaderElection" .) }}
+apiVersion: rbac.authorization.k8s.io/{{ .Values.rbac.apiVersion }}
+kind: RoleBinding
+metadata:
+  name: {{ template "capi2argo-cluster-operator.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "capi2argo-cluster-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ template "capi2argo-cluster-operator.fullname" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ template "capi2argo-cluster-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
