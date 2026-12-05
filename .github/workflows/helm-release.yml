@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - main
+    # A chart is released only when its Chart.yaml changes (i.e. a version bump).
+    # Other chart edits accumulate on main and ship with the next bump.
+    paths:
+      - charts/*/Chart.yaml
 
 jobs:
   release:
