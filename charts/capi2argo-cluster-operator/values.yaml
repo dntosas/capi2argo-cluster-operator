@@ -12,7 +12,7 @@ replicaCount: 1
 image:
   registry: ghcr.io
   repository: dntosas/capi2argo-cluster-operator
-  tag: v2.0.0
+  tag: v2.1.0
   pullPolicy: Always
   pullSecrets: []
 
