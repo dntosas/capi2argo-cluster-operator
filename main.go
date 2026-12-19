@@ -31,7 +31,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/tools/clientcmd"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -112,8 +114,30 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The ArgoCD cluster secrets live in another cluster when a kubeconfig is
+	// set. The client is not cached: reconciles are already driven by the sync
+	// period, so there is no informer to run against the remote cluster.
+	var argoClient client.Client
+
+	if cfg.ArgoKubeconfig != "" {
+		argoRestCfg, err := clientcmd.BuildConfigFromFlags("", cfg.ArgoKubeconfig)
+		if err != nil {
+			setupLog.Error(err, "unable to load the ArgoCD kubeconfig", "path", cfg.ArgoKubeconfig)
+			os.Exit(1)
+		}
+
+		argoClient, err = client.New(argoRestCfg, client.Options{Scheme: scheme})
+		if err != nil {
+			setupLog.Error(err, "unable to create the ArgoCD cluster client")
+			os.Exit(1)
+		}
+
+		setupLog.Info("writing ArgoCD cluster secrets to the cluster of the ArgoCD kubeconfig")
+	}
+
 	if err = (&controllers.Capi2Argo{
 		Client:     mgr.GetClient(),
+		ArgoClient: argoClient,
 		Log:        ctrl.Log.WithName("capi2argo"),
 		Scheme:     mgr.GetScheme(),
 		SyncPeriod: syncDuration,

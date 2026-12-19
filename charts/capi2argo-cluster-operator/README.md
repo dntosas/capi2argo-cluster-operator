@@ -28,6 +28,8 @@ Capi-2-Argo Cluster Operator (CACO) converts ClusterAPI Cluster credentials into
 |-----|------|---------|-------------|
 | affinity | object | `{}` |  |
 | allowedNamespaces | string | `""` |  |
+| argoCDKubeconfig.existingSecret | string | `""` | Name of the Secret holding the kubeconfig of the cluster where ArgoCD runs. Empty means the local cluster |
+| argoCDKubeconfig.key | string | `"kubeconfig"` | Key of the kubeconfig in that Secret |
 | argoCDNamespace | string | `"argocd"` |  |
 | args | list | `[]` |  |
 | autoAnnotationCopyEnabled | bool | `false` |  |

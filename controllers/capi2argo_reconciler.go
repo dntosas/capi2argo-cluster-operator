@@ -63,6 +63,11 @@ type Config struct {
 	// labelled auth-mode.capi-to-argocd=exec, in place of the kubeconfig
 	// credentials. When nil, clusters carrying that label are not synced.
 	ExecProviderConfig *ArgoExecProviderConfig
+
+	// ArgoKubeconfig is the path to a kubeconfig for the cluster where ArgoCD
+	// runs. When set, the ArgoCD cluster secrets are written there instead of
+	// to the cluster the operator runs in. Empty means the local cluster.
+	ArgoKubeconfig string
 }
 
 // Exec credential API versions that the Kubernetes client used by ArgoCD
@@ -112,6 +117,7 @@ func LoadConfigFromEnv() (Config, error) {
 		EnableAutoAnnotationCopy: aa,
 		EnableCapiClusterName:    cn,
 		ExecProviderConfig:       execCfg,
+		ArgoKubeconfig:           strings.TrimSpace(os.Getenv("ARGOCD_KUBECONFIG")),
 	}, nil
 }
 
@@ -217,6 +223,10 @@ type Capi2Argo struct {
 	Scheme     *runtime.Scheme
 	SyncPeriod time.Duration
 	Config     Config
+
+	// ArgoClient reads and writes the ArgoCD cluster secrets. When nil, they
+	// live in the cluster the operator runs in and Client is used.
+	ArgoClient client.Client
 }
 
 // +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete
@@ -320,12 +330,12 @@ func (r *Capi2Argo) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	// Check if ArgoSecret exists.
 	var existingSecret corev1.Secret
 
-	err = r.Get(ctx, argoCluster.NamespacedName, &existingSecret)
+	err = r.argoClient().Get(ctx, argoCluster.NamespacedName, &existingSecret)
 	if apierrors.IsNotFound(err) {
 		// ArgoSecret does not exist, create it.
 		log.Info("ArgoSecret does not exist, creating")
 
-		if err := r.Create(ctx, argoSecret); err != nil {
+		if err := r.argoClient().Create(ctx, argoSecret); err != nil {
 			log.Error(err, "Failed to create ArgoSecret")
 
 			return ctrl.Result{}, err
@@ -386,7 +396,7 @@ func (r *Capi2Argo) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	if changed {
 		log.Info("Updating out-of-sync ArgoSecret")
 
-		if err := r.Update(ctx, &existingSecret); err != nil {
+		if err := r.argoClient().Update(ctx, &existingSecret); err != nil {
 			log.Error(err, "Failed to update ArgoSecret")
 
 			return ctrl.Result{}, err
@@ -412,6 +422,15 @@ func (r *Capi2Argo) SetupWithManager(mgr ctrl.Manager) error {
 			return ValidateCapiNaming(nn) && r.Config.IsNamespaceAllowed(obj.GetNamespace())
 		}))).
 		Complete(r)
+}
+
+// argoClient returns the client for the ArgoCD cluster secrets.
+func (r *Capi2Argo) argoClient() client.Client {
+	if r.ArgoClient != nil {
+		return r.ArgoClient
+	}
+
+	return r.Client
 }
 
 // getCluster fetches the metadata of a CAPI Cluster.
@@ -445,7 +464,7 @@ func (r *Capi2Argo) deleteArgoSecretByLabels(ctx context.Context, log logr.Logge
 
 	secretList := &corev1.SecretList{}
 
-	err := r.List(ctx, secretList, client.MatchingLabels(labelSelector), client.InNamespace(r.Config.ArgoNamespace))
+	err := r.argoClient().List(ctx, secretList, client.MatchingLabels(labelSelector), client.InNamespace(r.Config.ArgoNamespace))
 	if err != nil {
 		log.Error(err, "Failed to list ArgoCD secrets")
 
@@ -458,7 +477,7 @@ func (r *Capi2Argo) deleteArgoSecretByLabels(ctx context.Context, log logr.Logge
 		return nil
 	}
 
-	if err := r.Delete(ctx, &secretList.Items[0]); err != nil && !apierrors.IsNotFound(err) {
+	if err := r.argoClient().Delete(ctx, &secretList.Items[0]); err != nil && !apierrors.IsNotFound(err) {
 		log.Error(err, "Failed to delete ArgoSecret")
 
 		return err
