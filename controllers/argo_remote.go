@@ -5,8 +5,11 @@ import (
 	"os"
 	"time"
 
+	"github.com/go-logr/logr"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // Limits for the client that talks to the ArgoCD cluster. A rest.Config built
@@ -44,4 +47,32 @@ func LoadArgoRestConfig(path string) (*rest.Config, error) {
 	cfg.Burst = argoClientBurst
 
 	return cfg, nil
+}
+
+// NewArgoClient returns the client for the cluster where ArgoCD runs, built
+// from the kubeconfig at path. Without a path it returns nil, and the
+// reconciler writes to the local cluster.
+//
+// The client is not cached: reconciles are already driven by the sync period,
+// so there is no informer to run against the remote cluster. client.New does
+// not contact the server, so an unreachable ArgoCD cluster does not stop the
+// operator from starting.
+func NewArgoClient(log logr.Logger, path string, scheme *runtime.Scheme) (client.Client, error) {
+	if path == "" {
+		return nil, nil //nolint:nilnil // No client is a valid setup, see above.
+	}
+
+	restCfg, err := LoadArgoRestConfig(path)
+	if err != nil {
+		return nil, err
+	}
+
+	c, err := client.New(restCfg, client.Options{Scheme: scheme})
+	if err != nil {
+		return nil, fmt.Errorf("create ArgoCD cluster client: %w", err)
+	}
+
+	log.Info("writing ArgoCD cluster secrets to the cluster of the ArgoCD kubeconfig", "host", restCfg.Host)
+
+	return c, nil
 }

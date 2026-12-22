@@ -32,7 +32,6 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -113,25 +112,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	// The ArgoCD cluster secrets live in another cluster when a kubeconfig is
-	// set. The client is not cached: reconciles are already driven by the sync
-	// period, so there is no informer to run against the remote cluster.
-	var argoClient client.Client
-
-	if cfg.ArgoKubeconfig != "" {
-		argoRestCfg, err := controllers.LoadArgoRestConfig(cfg.ArgoKubeconfig)
-		if err != nil {
-			setupLog.Error(err, "unable to load the ArgoCD kubeconfig", "path", cfg.ArgoKubeconfig)
-			os.Exit(1)
-		}
-
-		argoClient, err = client.New(argoRestCfg, client.Options{Scheme: scheme})
-		if err != nil {
-			setupLog.Error(err, "unable to create the ArgoCD cluster client")
-			os.Exit(1)
-		}
-
-		setupLog.Info("writing ArgoCD cluster secrets to the cluster of the ArgoCD kubeconfig", "host", argoRestCfg.Host)
+	argoClient, err := controllers.NewArgoClient(setupLog, cfg.ArgoKubeconfig, scheme)
+	if err != nil {
+		setupLog.Error(err, "unable to set up the ArgoCD cluster client", "path", cfg.ArgoKubeconfig)
+		os.Exit(1)
 	}
 
 	if err = (&controllers.Capi2Argo{
