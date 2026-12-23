@@ -4,6 +4,7 @@ global:
 
 nameOverride: ""
 fullnameOverride: "capi2argo-operator"
+# -- Labels to add to all resources and pods. On the same key, `podLabels` wins
 commonLabels: {}
 commonAnnotations: {}
 
