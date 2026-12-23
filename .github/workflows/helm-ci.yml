@@ -1,0 +1,55 @@
+---
+name: "Helm CI"
+# Checks the chart on every change to it: lint, unit tests, schema validation
+# of the rendered manifests and a README that matches values.yaml. The checks
+# live in the Makefile (`make helm-ci`), so they run the same way locally.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/helm-ci.yml'
+      - 'charts/**'
+      - 'Makefile'
+  pull_request:
+    paths:
+      - '.github/workflows/helm-ci.yml'
+      - 'charts/**'
+      - 'Makefile'
+
+permissions:
+  contents: read
+
+jobs:
+  chart:
+    name: Chart
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # helm-docs and kubeconform run through `go run`.
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+
+      # Same Helm release that packages the chart in helm-release.yml.
+      - name: Install Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+
+      - name: Install helm-unittest
+        run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.0.3
+
+      - name: Lint chart
+        run: make helm-lint
+
+      - name: Run chart unit tests
+        run: make helm-unittest
+
+      - name: Validate rendered manifests
+        run: make helm-validate
+
+      - name: Check chart README is up to date
+        run: make helm-docs-check

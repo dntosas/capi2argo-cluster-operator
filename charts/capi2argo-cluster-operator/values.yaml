@@ -1,10 +1,12 @@
 global:
   imageRegistry: ""
   imagePullSecrets: []
+  # -- Labels to add to all resources and pods, for a parent chart that sets them once for all of its subcharts. On the same key, `commonLabels` and `podLabels` win
+  commonLabels: {}
 
 nameOverride: ""
 fullnameOverride: "capi2argo-operator"
-# -- Labels to add to all resources and pods. On the same key, `podLabels` wins
+# -- Labels to add to all resources and pods, on top of `global.commonLabels`. On the same key, `podLabels` wins
 commonLabels: {}
 commonAnnotations: {}
 

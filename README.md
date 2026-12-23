@@ -447,6 +447,23 @@ make docker-build-dev   # Build dev Docker image
 make helm-deploy-dev    # Deploy to current cluster via Helm
 ```
 
+### Helm Chart Checks
+
+The chart has unit tests in [`charts/capi2argo-cluster-operator/tests`](./charts/capi2argo-cluster-operator/tests), written for [helm-unittest](https://github.com/helm-unittest/helm-unittest). They need Helm and the plugin:
+
+```console
+helm plugin install https://github.com/helm-unittest/helm-unittest
+```
+
+```console
+make helm-lint        # Lint the chart
+make helm-unittest    # Run the chart unit tests
+make helm-validate    # Validate the rendered manifests against the Kubernetes schemas
+make helm-docs-check  # Check that the chart README matches values.yaml
+make helm-ci          # Run all of the above
+make helm-docs        # Regenerate the chart README after changing values.yaml
+```
+
 ## Releasing
 
 CACO follows [Semantic Versioning](https://semver.org). The application and the Helm chart are released in lockstep: tag `vX.Y.Z` ships chart `X.Y.Z`, whose `appVersion` and default `image.tag` point at the same release.

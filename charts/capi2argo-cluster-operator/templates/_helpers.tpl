@@ -30,13 +30,16 @@ Create chart name and version as used by the chart label.
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
-{{/* Helm required labels */}}
+{{/*
+Helm required labels, followed by the user's labels.
+On the same key the more specific value wins: podLabels, then commonLabels, then global.commonLabels.
+*/}}
 {{- define "capi2argo-cluster-operator.labels" -}}
 app.kubernetes.io/name: {{ template "capi2argo-cluster-operator.name" . }}
 helm.sh/chart: {{ template "capi2argo-cluster-operator.chart" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
-{{- with merge (dict) (.Values.podLabels | default dict) (.Values.commonLabels | default dict) }}
+{{- with merge (dict) (.Values.podLabels | default dict) (.Values.commonLabels | default dict) ((.Values.global).commonLabels | default dict) }}
 {{ toYaml . }}
 {{- end }}
 {{- end -}}

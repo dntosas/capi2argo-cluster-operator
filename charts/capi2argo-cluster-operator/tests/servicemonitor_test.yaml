@@ -1,0 +1,82 @@
+suite: servicemonitor
+templates:
+  - servicemonitor.yaml
+release:
+  name: rel
+  namespace: ns
+tests:
+  - it: creates no ServiceMonitor by default
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: creates no ServiceMonitor when only metrics are enabled
+    set:
+      metrics.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: creates no ServiceMonitor when metrics are disabled
+    set:
+      metrics.serviceMonitor.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: scrapes the operator Service in the release namespace
+    set:
+      metrics:
+        enabled: true
+        serviceMonitor:
+          enabled: true
+    asserts:
+      - isKind:
+          of: ServiceMonitor
+      - notExists:
+          path: metadata.namespace
+      - equal:
+          path: spec.endpoints
+          value:
+            - port: http
+              path: /metrics
+      - equal:
+          path: spec.namespaceSelector.matchNames
+          value: [ns]
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: capi2argo-cluster-operator
+            app.kubernetes.io/instance: rel
+
+  - it: applies the scrape settings
+    set:
+      metrics:
+        enabled: true
+        serviceMonitor:
+          enabled: true
+          namespace: monitoring
+          interval: 30s
+          scrapeTimeout: 10s
+          honorLabels: true
+          jobLabel: app.kubernetes.io/name
+          additionalLabels:
+            release: prometheus
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: monitoring
+      - equal:
+          path: metadata.labels.release
+          value: prometheus
+      - equal:
+          path: spec.endpoints[0]
+          value:
+            port: http
+            path: /metrics
+            interval: 30s
+            scrapeTimeout: 10s
+            honorLabels: true
+      - equal:
+          path: spec.jobLabel
+          value: app.kubernetes.io/name

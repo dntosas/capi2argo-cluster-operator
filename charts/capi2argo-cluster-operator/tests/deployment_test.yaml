@@ -1,0 +1,290 @@
+suite: deployment
+templates:
+  - deployment.yaml
+release:
+  name: rel
+  namespace: ns
+tests:
+  # --- image -----------------------------------------------------------------
+  - it: builds the image from registry, repository and tag
+    set:
+      image.tag: v9.9.9
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/dntosas/capi2argo-cluster-operator:v9.9.9
+
+  - it: prefers global.imageRegistry over image.registry
+    set:
+      image.tag: v9.9.9
+      global.imageRegistry: registry.example.com
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example.com/dntosas/capi2argo-cluster-operator:v9.9.9
+
+  - it: sets no imagePullSecrets by default
+    asserts:
+      - notExists:
+          path: spec.template.spec.imagePullSecrets
+
+  - it: uses image.pullSecrets
+    set:
+      image.pullSecrets: [regcred]
+    asserts:
+      - equal:
+          path: spec.template.spec.imagePullSecrets
+          value:
+            - name: regcred
+
+  - it: prefers global.imagePullSecrets over image.pullSecrets
+    set:
+      image.pullSecrets: [regcred]
+      global.imagePullSecrets: [global-regcred]
+    asserts:
+      - equal:
+          path: spec.template.spec.imagePullSecrets
+          value:
+            - name: global-regcred
+
+  # --- arguments -------------------------------------------------------------
+  - it: passes only the sync duration by default
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --sync-duration=60s
+
+  - it: passes --debug, --dry-run and --leader-elect when enabled
+    set:
+      debugMode: true
+      dryRun: true
+      leaderElection: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --sync-duration=60s
+            - --debug
+            - --dry-run
+            - --leader-elect
+
+  - it: still honours the legacy leaderElect key
+    set:
+      leaderElect: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --leader-elect
+
+  - it: renders extraArgs with and without a value
+    set:
+      extraArgs:
+        zap-log-level: info
+        zap-devel: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --zap-log-level=info
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --zap-devel
+
+  - it: replaces the generated arguments with args
+    set:
+      debugMode: true
+      args: [--custom]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --custom
+
+  # --- environment -----------------------------------------------------------
+  - it: sets the ArgoCD namespace and garbage collection by default
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: ARGOCD_NAMESPACE
+              value: argocd
+            - name: ENABLE_GARBAGE_COLLECTION
+              value: "true"
+
+  - it: leaves garbage collection unset when disabled
+    set:
+      garbageCollectionEnabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ENABLE_GARBAGE_COLLECTION
+          any: true
+
+  - it: maps the feature values to their environment variables
+    set:
+      argoCDNamespace: gitops
+      namespacedNamesEnabled: true
+      autoAnnotationCopyEnabled: true
+      capiClusterNameEnabled: true
+      allowedNamespaces: team-a,team-b
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARGOCD_NAMESPACE
+            value: gitops
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ENABLE_NAMESPACED_NAMES
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ENABLE_AUTO_ANNOTATION_COPY
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ENABLE_CAPI_CLUSTER_NAME
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ALLOWED_NAMESPACES
+            value: team-a,team-b
+
+  - it: passes execProviderConfig as JSON
+    set:
+      execProviderConfig:
+        command: /bin/sh
+        apiVersion: client.authentication.k8s.io/v1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARGOCD_EXEC_PROVIDER_CONFIG
+            value: '{"apiVersion":"client.authentication.k8s.io/v1","command":"/bin/sh"}'
+
+  - it: appends extraEnvVars
+    set:
+      extraEnvVars:
+        - name: HTTPS_PROXY
+          value: http://proxy:3128
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: HTTPS_PROXY
+            value: http://proxy:3128
+
+  # --- external ArgoCD cluster -----------------------------------------------
+  - it: mounts no kubeconfig by default
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARGOCD_KUBECONFIG
+          any: true
+
+  - it: mounts the ArgoCD kubeconfig Secret and points ARGOCD_KUBECONFIG at it
+    set:
+      argoCDKubeconfig.existingSecret: argocd-cluster
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: argocd-kubeconfig
+              secret:
+                secretName: argocd-cluster
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: argocd-kubeconfig
+              mountPath: /etc/capi2argo/argocd
+              readOnly: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARGOCD_KUBECONFIG
+            value: /etc/capi2argo/argocd/kubeconfig
+
+  - it: reads the kubeconfig from argoCDKubeconfig.key
+    set:
+      argoCDKubeconfig:
+        existingSecret: argocd-cluster
+        key: value
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARGOCD_KUBECONFIG
+            value: /etc/capi2argo/argocd/value
+
+  # --- pod -------------------------------------------------------------------
+  - it: sets the replica count
+    set:
+      replicaCount: 3
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+
+  - it: runs as the chart's ServiceAccount
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: capi2argo-operator
+
+  - it: runs as the default ServiceAccount when none is created or named
+    set:
+      serviceAccount.create: false
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: default
+
+  - it: drops the pod securityContext when disabled
+    set:
+      podSecurityContext.enabled: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.securityContext
+
+  - it: drops the probes when disabled
+    set:
+      livenessProbe.enabled: false
+      readinessProbe.enabled: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[0].readinessProbe
+
+  - it: merges podAnnotations and metrics.podAnnotations on the pods
+    set:
+      podAnnotations:
+        example.com/owner: platform
+      metrics.podAnnotations:
+        prometheus.io/scrape: "true"
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations
+          value:
+            example.com/owner: platform
+            prometheus.io/scrape: "true"
+
+  - it: puts commonAnnotations on the Deployment
+    set:
+      commonAnnotations:
+        example.com/owner: platform
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            example.com/owner: platform

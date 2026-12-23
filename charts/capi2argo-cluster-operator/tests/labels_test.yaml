@@ -1,0 +1,176 @@
+suite: labels
+templates:
+  - clusterrole.yaml
+  - clusterrolebinding.yaml
+  - deployment.yaml
+  - role.yaml
+  - rolebinding.yaml
+  - service.yaml
+  - serviceaccount.yaml
+  - servicemonitor.yaml
+release:
+  name: rel
+  namespace: ns
+chart:
+  version: 1.2.3
+# Render every object the chart can create, so an assert without a
+# `template` checks all of them.
+set:
+  leaderElection: true
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+tests:
+  - it: puts the standard labels on every object
+    asserts:
+      - isSubset:
+          path: metadata.labels
+          content:
+            app.kubernetes.io/name: capi2argo-cluster-operator
+            app.kubernetes.io/instance: rel
+            app.kubernetes.io/managed-by: Helm
+            helm.sh/chart: capi2argo-cluster-operator-1.2.3
+
+  - it: puts commonLabels on every object
+    set:
+      commonLabels:
+        team: platform
+    asserts:
+      - equal:
+          path: metadata.labels.team
+          value: platform
+
+  - it: puts commonLabels on the pods
+    template: deployment.yaml
+    set:
+      commonLabels:
+        team: platform
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels.team
+          value: platform
+
+  - it: prefers podLabels over commonLabels on the same key
+    template: deployment.yaml
+    set:
+      commonLabels:
+        team: platform
+        tier: control-plane
+      podLabels:
+        team: pods
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels.team
+          value: pods
+      - equal:
+          path: spec.template.metadata.labels.tier
+          value: control-plane
+
+  - it: puts global.commonLabels on every object
+    set:
+      global.commonLabels:
+        org: acme
+    asserts:
+      - equal:
+          path: metadata.labels.org
+          value: acme
+
+  - it: puts global.commonLabels on the pods
+    template: deployment.yaml
+    set:
+      global.commonLabels:
+        org: acme
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels.org
+          value: acme
+
+  - it: adds global.commonLabels next to commonLabels and podLabels
+    template: deployment.yaml
+    set:
+      global.commonLabels:
+        org: acme
+      commonLabels:
+        team: platform
+      podLabels:
+        tier: control-plane
+    asserts:
+      - isSubset:
+          path: spec.template.metadata.labels
+          content:
+            org: acme
+            team: platform
+            tier: control-plane
+
+  - it: prefers commonLabels over global.commonLabels on the same key
+    set:
+      global.commonLabels:
+        team: everyone
+        org: acme
+      commonLabels:
+        team: platform
+    asserts:
+      - equal:
+          path: metadata.labels.team
+          value: platform
+      - equal:
+          path: metadata.labels.org
+          value: acme
+
+  - it: prefers podLabels over global.commonLabels on the same key
+    template: deployment.yaml
+    set:
+      global.commonLabels:
+        team: everyone
+      podLabels:
+        team: pods
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels.team
+          value: pods
+
+  # A parent chart can set `global` without the keys this chart declares.
+  - it: renders when global has no commonLabels
+    set:
+      global: null
+      commonLabels:
+        team: platform
+    asserts:
+      - equal:
+          path: metadata.labels.team
+          value: platform
+
+  # Selectors are immutable on a Deployment: a label that leaks into them
+  # makes `helm upgrade` fail for every existing release.
+  - it: keeps extra labels out of the Deployment selector
+    template: deployment.yaml
+    set:
+      global.commonLabels:
+        org: acme
+      commonLabels:
+        team: platform
+      podLabels:
+        tier: control-plane
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: capi2argo-cluster-operator
+            app.kubernetes.io/instance: rel
+
+  - it: keeps extra labels out of the Service selector
+    template: service.yaml
+    set:
+      global.commonLabels:
+        org: acme
+      commonLabels:
+        team: platform
+      podLabels:
+        tier: control-plane
+    asserts:
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: capi2argo-cluster-operator
+            app.kubernetes.io/instance: rel

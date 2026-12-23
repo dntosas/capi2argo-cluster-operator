@@ -50,11 +50,43 @@ ci: fmt vet lint test ## Run go fmt/vet/lint/tests against the code.
 modsync: ## Run go mod tidy && vendor.
 	go mod tidy && go mod vendor
 
+##@ Helm chart
+# Run by .github/workflows/helm-ci.yml. Needs helm; helm-unittest also needs
+# its plugin: helm plugin install https://github.com/helm-unittest/helm-unittest
+
+CHART_DIR := charts/capi2argo-cluster-operator
 HELM_DOCS_VERSION := 1.11.0
+KUBECONFORM_VERSION := 0.8.0
+# Schemas for the custom resources the chart creates (ServiceMonitor).
+CRD_SCHEMAS := https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+KUBECONFORM := go run github.com/yannh/kubeconform/cmd/kubeconform@v$(KUBECONFORM_VERSION) -strict -summary -schema-location default -schema-location '$(CRD_SCHEMAS)'
+
+HELM_DOCS := go run -ldflags "-X main.version=$(HELM_DOCS_VERSION)" github.com/norwoodj/helm-docs/cmd/helm-docs@v$(HELM_DOCS_VERSION) --chart-search-root $(CHART_DIR)
 
 .PHONY: helm-docs
 helm-docs: ## Regenerate the chart README from values.yaml comments (same invocation as scripts/release.py).
-	go run -ldflags "-X main.version=$(HELM_DOCS_VERSION)" github.com/norwoodj/helm-docs/cmd/helm-docs@v$(HELM_DOCS_VERSION) --chart-search-root charts/capi2argo-cluster-operator
+	$(HELM_DOCS)
+
+.PHONY: helm-docs-check
+helm-docs-check: ## Fail when the chart README does not match values.yaml (fix it with `make helm-docs`).
+	$(HELM_DOCS) --dry-run | diff -u $(CHART_DIR)/README.md -
+
+.PHONY: helm-lint
+helm-lint: ## Lint the chart with the default values and with every optional object enabled.
+	helm lint --strict $(CHART_DIR)
+	helm lint --strict $(CHART_DIR) --values $(CHART_DIR)/ci/full-values.yaml
+
+.PHONY: helm-unittest
+helm-unittest: ## Run the chart unit tests in charts/*/tests.
+	helm unittest --strict $(CHART_DIR)
+
+.PHONY: helm-validate
+helm-validate: ## Render the chart and validate the manifests against the Kubernetes schemas.
+	helm template capi2argo $(CHART_DIR) --namespace capi2argo | $(KUBECONFORM) -
+	helm template capi2argo $(CHART_DIR) --namespace capi2argo --values $(CHART_DIR)/ci/full-values.yaml | $(KUBECONFORM) -
+
+.PHONY: helm-ci
+helm-ci: helm-lint helm-unittest helm-validate helm-docs-check ## Run every chart check.
 
 ##@ Build
 

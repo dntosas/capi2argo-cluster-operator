@@ -1,0 +1,162 @@
+suite: rbac
+templates:
+  - clusterrole.yaml
+  - clusterrolebinding.yaml
+  - role.yaml
+  - rolebinding.yaml
+  - serviceaccount.yaml
+release:
+  name: rel
+  namespace: ns
+tests:
+  # --- cluster-wide access ---------------------------------------------------
+  - it: lets the operator read CAPI Clusters
+    template: clusterrole.yaml
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [cluster.x-k8s.io]
+            resources: [clusters]
+            verbs: [get, list, watch]
+
+  - it: binds the ClusterRole to the ServiceAccount in the release namespace
+    template: clusterrolebinding.yaml
+    asserts:
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: capi2argo-operator
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: capi2argo-operator
+              namespace: ns
+
+  - it: creates no ClusterRole or binding when rbac.clusterRole is false
+    templates:
+      - clusterrole.yaml
+      - clusterrolebinding.yaml
+    set:
+      rbac.clusterRole: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: creates no RBAC objects when rbac.create is false
+    templates:
+      - clusterrole.yaml
+      - clusterrolebinding.yaml
+      - role.yaml
+      - rolebinding.yaml
+    set:
+      rbac.create: false
+      leaderElection: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # --- leader election -------------------------------------------------------
+  - it: creates no leader election Role or binding by default
+    templates:
+      - role.yaml
+      - rolebinding.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: grants access to leases and events for leader election
+    template: role.yaml
+    set:
+      leaderElection: true
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: ns
+      - contains:
+          path: rules
+          content:
+            apiGroups: [coordination.k8s.io]
+            resources: [leases]
+            verbs: [get, create, update]
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [events]
+            verbs: [create, patch]
+
+  - it: binds the leader election Role to the ServiceAccount
+    template: rolebinding.yaml
+    set:
+      leaderElection: true
+    asserts:
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: capi2argo-operator-leader-election
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: capi2argo-operator
+              namespace: ns
+
+  - it: still honours the legacy leaderElect key
+    templates:
+      - role.yaml
+      - rolebinding.yaml
+    set:
+      leaderElect: true
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  # --- service account -------------------------------------------------------
+  - it: names the ServiceAccount after the release by default
+    template: serviceaccount.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: capi2argo-operator
+
+  - it: uses serviceAccount.name and annotations
+    template: serviceaccount.yaml
+    set:
+      serviceAccount:
+        name: custom
+        annotations:
+          eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/capi2argo
+    asserts:
+      - equal:
+          path: metadata.name
+          value: custom
+      - equal:
+          path: metadata.annotations
+          value:
+            eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/capi2argo
+
+  - it: binds the roles to serviceAccount.name
+    templates:
+      - clusterrolebinding.yaml
+      - rolebinding.yaml
+    set:
+      leaderElection: true
+      serviceAccount.name: custom
+    asserts:
+      - equal:
+          path: subjects[0].name
+          value: custom
+
+  - it: creates no ServiceAccount when serviceAccount.create is false
+    template: serviceaccount.yaml
+    set:
+      serviceAccount.create: false
+    asserts:
+      - hasDocuments:
+          count: 0
