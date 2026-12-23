@@ -19,3 +19,6 @@
 .project
 .idea/
 *.tmproj
+# Unit tests and CI values, not part of the packaged chart
+tests/
+ci/

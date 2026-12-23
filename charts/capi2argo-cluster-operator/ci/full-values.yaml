@@ -1,0 +1,16 @@
+# Turns on every optional object of the chart. `make helm-lint` and
+# `make helm-validate` render the chart with these values on top of the
+# defaults, so that objects which are off by default are checked too.
+replicaCount: 2
+leaderElection: true
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    interval: 30s
+    additionalLabels:
+      release: prometheus
+
+argoCDKubeconfig:
+  existingSecret: argocd-cluster-kubeconfig

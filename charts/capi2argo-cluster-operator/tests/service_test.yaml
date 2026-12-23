@@ -1,0 +1,74 @@
+suite: service
+templates:
+  - service.yaml
+release:
+  name: rel
+  namespace: ns
+tests:
+  - it: exposes the http port as a ClusterIP Service
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 9443
+              protocol: TCP
+              targetPort: http
+      - notExists:
+          path: spec.externalTrafficPolicy
+
+  - it: creates no Service when disabled
+    set:
+      service.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: sets externalTrafficPolicy for a LoadBalancer Service
+    set:
+      service:
+        type: LoadBalancer
+        externalTrafficPolicy: Local
+    asserts:
+      - equal:
+          path: spec.externalTrafficPolicy
+          value: Local
+
+  - it: appends service.extraPorts
+    set:
+      service.extraPorts:
+        - name: metrics
+          port: 8080
+          targetPort: 8080
+    asserts:
+      - lengthEqual:
+          path: spec.ports
+          count: 2
+      - contains:
+          path: spec.ports
+          content:
+            name: metrics
+            port: 8080
+            targetPort: 8080
+
+  - it: adds service.labels and service.annotations
+    set:
+      service:
+        labels:
+          example.com/exposed: "true"
+        annotations:
+          example.com/owner: platform
+    asserts:
+      - equal:
+          path: metadata.labels["example.com/exposed"]
+          value: "true"
+      - equal:
+          path: metadata.labels["app.kubernetes.io/name"]
+          value: capi2argo-cluster-operator
+      - equal:
+          path: metadata.annotations
+          value:
+            example.com/owner: platform
