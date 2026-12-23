@@ -35,6 +35,16 @@ capiClusterNameEnabled: false
 # -- ArgoCD execProviderConfig for clusters labelled `auth-mode.capi-to-argocd: exec`
 execProviderConfig: {}
 
+# Write the ArgoCD cluster secrets to another cluster, the one where ArgoCD runs.
+# existingSecret names a Secret in the release namespace that holds a kubeconfig for
+# that cluster under `key`. It is mounted into the pod and passed as ARGOCD_KUBECONFIG.
+# When empty, the secrets are written to the cluster the operator runs in.
+argoCDKubeconfig:
+  # -- Name of the Secret holding the kubeconfig of the cluster where ArgoCD runs. Empty means the local cluster
+  existingSecret: ""
+  # -- Key of the kubeconfig in that Secret
+  key: kubeconfig
+
 dryRun: false
 debugMode: false
 syncDuration: 60s

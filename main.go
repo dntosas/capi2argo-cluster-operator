@@ -112,8 +112,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	argoClient, err := controllers.NewArgoClient(setupLog, cfg.ArgoKubeconfig, scheme)
+	if err != nil {
+		setupLog.Error(err, "unable to set up the ArgoCD cluster client", "path", cfg.ArgoKubeconfig)
+		os.Exit(1)
+	}
+
 	if err = (&controllers.Capi2Argo{
 		Client:     mgr.GetClient(),
+		ArgoClient: argoClient,
 		Log:        ctrl.Log.WithName("capi2argo"),
 		Scheme:     mgr.GetScheme(),
 		SyncPeriod: syncDuration,

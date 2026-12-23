@@ -116,12 +116,22 @@ spec:
             - name: ARGOCD_EXEC_PROVIDER_CONFIG
               value: {{ toJson .Values.execProviderConfig | quote }}
             {{- end }}
+            {{- if (.Values.argoCDKubeconfig).existingSecret }}
+            - name: ARGOCD_KUBECONFIG
+              value: /etc/capi2argo/argocd/{{ (.Values.argoCDKubeconfig).key | default "kubeconfig" }}
+            {{- end }}
             {{- if .Values.extraEnvVars }}
             {{- include "common.tplvalues.render" (dict "value" .Values.extraEnvVars "context" $) | nindent 12 }}
             {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.containerPorts.http }}
+          {{- if (.Values.argoCDKubeconfig).existingSecret }}
+          volumeMounts:
+            - name: argocd-kubeconfig
+              mountPath: /etc/capi2argo/argocd
+              readOnly: true
+          {{- end }}
           {{- if .Values.livenessProbe.enabled }}
           livenessProbe:
             httpGet:
@@ -173,3 +183,9 @@ spec:
         {{- if .Values.sidecars }}
         {{- include "common.tplvalues.render" (dict "value" .Values.sidecars "context" $) | nindent 8 }}
         {{- end }}
+      {{- if (.Values.argoCDKubeconfig).existingSecret }}
+      volumes:
+        - name: argocd-kubeconfig
+          secret:
+            secretName: {{ (.Values.argoCDKubeconfig).existingSecret | quote }}
+      {{- end }}

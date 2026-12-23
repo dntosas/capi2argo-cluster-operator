@@ -112,6 +112,7 @@ CACO is configured through environment variables (set via Helm values):
 | `ENABLE_AUTO_LABEL_COPY` | *(via `extraEnvVars`)* | `false` | Automatically copy all non-system labels from CAPI Cluster to ArgoCD secret |
 | `ENABLE_AUTO_ANNOTATION_COPY` | `autoAnnotationCopyEnabled` | `false` | Automatically copy all non-system annotations from CAPI Cluster to ArgoCD secret |
 | `ENABLE_CAPI_CLUSTER_NAME` | `capiClusterNameEnabled` | `false` | Name the ArgoCD cluster after the CAPI Cluster instead of the cluster name found in its kubeconfig |
+| `ARGOCD_KUBECONFIG` | `argoCDKubeconfig.existingSecret` | `""` (local cluster) | Path to a kubeconfig for the cluster where ArgoCD runs, when it is not the cluster the operator runs in. See [External ArgoCD](#external-argocd) |
 | `ARGOCD_EXEC_PROVIDER_CONFIG` | `execProviderConfig` | `""` (disabled) | JSON ArgoCD `execProviderConfig` used for clusters labelled `auth-mode.capi-to-argocd: exec` |
 
 ### CLI Flags
@@ -323,6 +324,39 @@ Two things to keep in mind when deciding what the command returns:
 
 - The same command runs for every cluster labelled `exec`. With a setup like the example above, ArgoCD presents the same token to each of their API servers. If the workload clusters trust the same issuer and audience, a token received by one cluster is valid on the others until it expires. Keep token lifetimes short and use a separate audience per cluster where you can. On ArgoCD 3.5 or later, `provideClusterInfo: true` passes the server URL of the cluster to the command, so it can pick a token for that cluster.
 - The server URL and CA in the ArgoCD secret come from the `<cluster>-kubeconfig` secret. Anyone who can create a `Cluster` and its kubeconfig secret in a namespace the operator watches, and set the label, chooses where ArgoCD sends that token. Use `ALLOWED_NAMESPACES` to limit the operator to namespaces where that is acceptable.
+
+### External ArgoCD
+
+ArgoCD registers a cluster from a labelled Secret in its own namespace. When ArgoCD runs in a different cluster than the operator, point the operator at that cluster with a kubeconfig. CAPI Secrets and Clusters are still read from the cluster the operator runs in; only the ArgoCD cluster secrets (get, create, update, list and delete) go through the kubeconfig. The secret content, take-along labels and annotations, ownership label and garbage collection work as before.
+
+Create a Secret in the release namespace with the kubeconfig and reference it:
+
+```yaml
+# values.yaml
+argoCDKubeconfig:
+  existingSecret: argocd-cluster-kubeconfig
+  key: kubeconfig
+```
+
+The identity in that kubeconfig only needs a namespaced Role in the ArgoCD namespace of the ArgoCD cluster:
+
+```yaml
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "create", "update", "delete"]
+```
+
+Things to know:
+
+- Use a ServiceAccount token on the ArgoCD cluster. The operator image is `gcr.io/distroless/static`, so it has no shell and none of `aws`, `gke-gcloud-auth-plugin` or `kubelogin`: the kubeconfigs that EKS, GKE and AKS hand out use those as `exec` plugins and do not work as they are. This was not tried with an `exec` entry.
+- The kubeconfig is parsed at startup, and an empty file or one without `current-context` stops the operator with an error. References to other files inside it, such as `certificate-authority` or `tokenFile`, are not resolved against the kubeconfig's directory, so use absolute paths or inline data.
+- Token rotation: a token inline in the kubeconfig is read once, so replacing it needs a restart of the pod. With `tokenFile` pointing to a second key of the same Secret (for example `/etc/capi2argo/argocd/token`), client-go picks up a replaced token about a minute later without a restart. This was checked with a test against a local TLS server, not in a pod.
+- Each reconcile makes a live call to the ArgoCD cluster with a 30 second timeout, and the client is limited to 20 requests per second with a burst of 30.
+- Calls to the ArgoCD cluster are not cached. If it cannot be reached, the reconcile fails and is retried. A failed read is never taken as "the ArgoCD secret does not exist", so an outage does not delete or recreate anything. The operator starts even when the ArgoCD cluster is down.
+- Both the operator pod and ArgoCD need network access: the operator to the API server of the ArgoCD cluster, and ArgoCD to the API server of each workload cluster.
+- The ArgoCD secret carries the credentials from the CAPI kubeconfig, so with an external ArgoCD those credentials leave the management cluster. [Exec Provider Authentication](#exec-provider-authentication) avoids that.
+- Garbage collection finds ArgoCD secrets by the CAPI secret name and namespace they were made from. `namespacedNamesEnabled` only separates clusters whose namespaces differ. When several management clusters write to one ArgoCD, the combination of namespace and cluster name must be unique across all of them: two management clusters that both have `default/prod` produce the same secret name and the same source labels, overwrite each other on every sync, and either one deleting its cluster removes the shared secret.
 
 ### Namespaced Names
 
