@@ -379,6 +379,15 @@ func (r *Capi2Argo) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 		changed = true
 	}
 
+	// Remove auto-copied labels and annotations that the Cluster no longer has.
+	if removeStaleCopies(existingSecret.Labels, existingSecret.Annotations, argoCluster.TakeAlongLabels, argoCluster.TakeAlongAnnotations, autoCopiedLabelsKey) {
+		changed = true
+	}
+
+	if removeStaleCopies(existingSecret.Annotations, existingSecret.Annotations, argoCluster.TakeAlongAnnotations, argoCluster.TakeAlongAnnotations, autoCopiedAnnotationsKey) {
+		changed = true
+	}
+
 	// Synchronize take-along labels.
 	if syncMetadataMap(existingSecret.Labels, argoCluster.TakeAlongLabels, clusterTakenFromClusterKey, log, "label") {
 		changed = true
@@ -487,6 +496,38 @@ func (r *Capi2Argo) deleteArgoSecretByLabels(ctx context.Context, log logr.Logge
 	log.Info("Deleted ArgoSecret", "name", secretList.Items[0].Name)
 
 	return nil
+}
+
+// removeStaleCopies deletes the keys listed in the recordKey annotation from
+// existing when they are not in desired, and the record itself when it is no
+// longer desired. Returns true if any change was made.
+func removeStaleCopies(existing, annotations, desired, desiredAnnotations map[string]string, recordKey string) bool {
+	record, ok := annotations[recordKey]
+	if !ok {
+		return false
+	}
+
+	changed := false
+
+	for _, key := range strings.Split(record, ",") {
+		if _, ok := desired[key]; ok {
+			continue
+		}
+
+		if _, ok := existing[key]; ok {
+			delete(existing, key)
+
+			changed = true
+		}
+	}
+
+	if _, ok := desiredAnnotations[recordKey]; !ok {
+		delete(annotations, recordKey)
+
+		changed = true
+	}
+
+	return changed
 }
 
 // syncMetadataMap synchronizes a desired map of key-value pairs into an existing

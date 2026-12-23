@@ -5,6 +5,8 @@ package controllers
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -28,6 +30,11 @@ const (
 	// Annotation sync constants.
 	annotationTakeAlongKey        = "take-along-annotation.capi-to-argocd."
 	annotationTakenFromClusterKey = "taken-from-cluster-annotation.capi-to-argocd."
+
+	// Annotations of the ArgoCD secret that list the keys copied by the auto
+	// copy modes, so that a key can be removed once the Cluster loses it.
+	autoCopiedLabelsKey      = "capi-to-argocd/auto-copied-labels"
+	autoCopiedAnnotationsKey = "capi-to-argocd/auto-copied-annotations"
 )
 
 // GetArgoCommonLabels holds a map of labels that reconciled objects must have.
@@ -99,6 +106,8 @@ func NewArgoCluster(c *CapiCluster, s *corev1.Secret, cluster *metav1.PartialObj
 		for _, e := range annotationErrs {
 			log.Info(e)
 		}
+
+		takeAlongAnnotations = recordAutoCopiedKeys(takeAlongLabels, takeAlongAnnotations, cfg)
 	}
 
 	clusterConfig, err := buildArgoConfig(c, cluster, cfg)
@@ -318,6 +327,24 @@ func buildTakeAlongAnnotations(cluster *metav1.PartialObjectMetadata, cfg *Confi
 		annotationTakeAlongKey, annotationTakenFromClusterKey,
 		"annotation",
 	)
+}
+
+// recordAutoCopiedKeys returns annotations plus the lists of keys that the
+// enabled auto copy modes took from the cluster.
+func recordAutoCopiedKeys(labels, annotations map[string]string, cfg *Config) map[string]string {
+	records := map[string]string{}
+
+	if cfg.EnableAutoLabelCopy && len(labels) > 0 {
+		records[autoCopiedLabelsKey] = strings.Join(slices.Sorted(maps.Keys(labels)), ",")
+	}
+
+	if cfg.EnableAutoAnnotationCopy && len(annotations) > 0 {
+		records[autoCopiedAnnotationsKey] = strings.Join(slices.Sorted(maps.Keys(annotations)), ",")
+	}
+
+	maps.Copy(records, annotations)
+
+	return records
 }
 
 // BuildNamespacedName returns the Kubernetes NamespacedName for the ArgoCD secret.

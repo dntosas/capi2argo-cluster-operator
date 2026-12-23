@@ -221,6 +221,8 @@ This copies every label from the Cluster resource to the ArgoCD secret, except:
 - `cluster.x-k8s.io/*` (CAPI internal labels)
 - `capi-to-argocd/*` (controller internal labels)
 
+A label that is removed from the Cluster is also removed from the ArgoCD secret. For this, the copied keys are listed in the `capi-to-argocd/auto-copied-labels` annotation of the secret.
+
 ### Take-Along Annotations
 
 CACO can copy annotations from a `Cluster` resource to the generated ArgoCD secret. This is particularly useful for values that contain characters forbidden in Kubernetes labels (e.g., `/` in branch names like `feat/test`).
@@ -271,6 +273,8 @@ This copies every annotation from the Cluster resource to the ArgoCD secret, exc
 - `cluster.x-k8s.io/*` (CAPI internal annotations)
 - `capi-to-argocd/*` (controller internal annotations)
 - `kubectl.kubernetes.io/*` (kubectl bookkeeping annotations)
+
+An annotation that is removed from the Cluster is also removed from the ArgoCD secret. For this, the copied keys are listed in the `capi-to-argocd/auto-copied-annotations` annotation of the secret.
 
 ### Exec Provider Authentication
 
