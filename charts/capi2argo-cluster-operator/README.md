@@ -34,7 +34,7 @@ Capi-2-Argo Cluster Operator (CACO) converts ClusterAPI Cluster credentials into
 | capiClusterNameEnabled | bool | `false` | Name the ArgoCD cluster after the CAPI Cluster instead of the cluster name found in its kubeconfig |
 | command | list | `[]` |  |
 | commonAnnotations | object | `{}` |  |
-| commonLabels | object | `{}` |  |
+| commonLabels | object | `{}` | Labels to add to all resources and pods. On the same key, `podLabels` wins |
 | containerPorts.http | int | `9443` |  |
 | containerSecurityContext.allowPrivilegeEscalation | bool | `false` |  |
 | containerSecurityContext.capabilities.drop[0] | string | `"ALL"` |  |

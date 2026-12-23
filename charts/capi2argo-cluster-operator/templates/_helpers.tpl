@@ -36,8 +36,8 @@ app.kubernetes.io/name: {{ template "capi2argo-cluster-operator.name" . }}
 helm.sh/chart: {{ template "capi2argo-cluster-operator.chart" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
-{{- if .Values.podLabels }}
-{{ toYaml .Values.podLabels }}
+{{- with merge (dict) (.Values.podLabels | default dict) (.Values.commonLabels | default dict) }}
+{{ toYaml . }}
 {{- end }}
 {{- end -}}
 
