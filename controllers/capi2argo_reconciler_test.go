@@ -521,6 +521,65 @@ func TestReconcileKeepsArgoSecretOfDeletedCapiSecretWithoutGarbageCollection(t *
 	assert.True(t, env.argoSecretExists(t))
 }
 
+func TestReconcileRemovesAutoCopiedMetadataTheClusterLost(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newReconcileEnv(t, "autocopy-stale", nil)
+	autoCopy := Config{EnableAutoLabelCopy: true, EnableAutoAnnotationCopy: true}
+
+	setClusterMetadata := func(labels, annotations map[string]string) {
+		cluster := MockCluster(env.clusterVersion, reconcileEnvClusterName, env.capiNamespace, nil)
+		require.NoError(t, env.client.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		cluster.SetLabels(labels)
+		cluster.SetAnnotations(annotations)
+		require.NoError(t, env.client.Update(ctx, cluster))
+	}
+
+	key := types.NamespacedName{Name: "cluster-" + reconcileEnvClusterName, Namespace: env.argoNamespace}
+	argoSecret := func() *corev1.Secret {
+		var secret corev1.Secret
+		require.NoError(t, env.client.Get(ctx, key, &secret))
+
+		return &secret
+	}
+
+	setClusterMetadata(
+		map[string]string{"env": "production", "team": "platform"},
+		map[string]string{"branch": "feat/test", "example.com/owner": "me"},
+	)
+	require.NoError(t, env.reconcileWith(autoCopy))
+
+	// Metadata that somebody else puts on the ArgoCD secret must survive.
+	secret := argoSecret()
+	secret.Labels["manual"] = "label"
+	secret.Annotations["manual"] = "annotation"
+	require.NoError(t, env.client.Update(ctx, secret))
+
+	setClusterMetadata(map[string]string{"team": "platform"}, map[string]string{"example.com/owner": "me"})
+	require.NoError(t, env.reconcileWith(autoCopy))
+
+	secret = argoSecret()
+	assert.NotContains(t, secret.Labels, "env")
+	assert.NotContains(t, secret.Annotations, "branch")
+	assert.Equal(t, "platform", secret.Labels["team"])
+	assert.Equal(t, "me", secret.Annotations["example.com/owner"])
+	assert.Equal(t, "label", secret.Labels["manual"])
+	assert.Equal(t, "annotation", secret.Annotations["manual"])
+	assert.Equal(t, "true", secret.Labels["capi-to-argocd/owned"])
+
+	// A second run has nothing left to change.
+	require.NoError(t, env.reconcileWith(autoCopy))
+	assert.Equal(t, secret.ResourceVersion, argoSecret().ResourceVersion)
+
+	setClusterMetadata(nil, nil)
+	require.NoError(t, env.reconcileWith(autoCopy))
+
+	secret = argoSecret()
+	assert.NotContains(t, secret.Labels, "team")
+	assert.Equal(t, map[string]string{"manual": "annotation"}, secret.Annotations)
+}
+
 func TestSyncMetadataMap(t *testing.T) {
 	t.Parallel()
 
