@@ -67,11 +67,87 @@ tests:
           path: spec.template.metadata.labels.tier
           value: control-plane
 
+  - it: puts global.commonLabels on every object
+    set:
+      global.commonLabels:
+        org: acme
+    asserts:
+      - equal:
+          path: metadata.labels.org
+          value: acme
+
+  - it: puts global.commonLabels on the pods
+    template: deployment.yaml
+    set:
+      global.commonLabels:
+        org: acme
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels.org
+          value: acme
+
+  - it: adds global.commonLabels next to commonLabels and podLabels
+    template: deployment.yaml
+    set:
+      global.commonLabels:
+        org: acme
+      commonLabels:
+        team: platform
+      podLabels:
+        tier: control-plane
+    asserts:
+      - isSubset:
+          path: spec.template.metadata.labels
+          content:
+            org: acme
+            team: platform
+            tier: control-plane
+
+  - it: prefers commonLabels over global.commonLabels on the same key
+    set:
+      global.commonLabels:
+        team: everyone
+        org: acme
+      commonLabels:
+        team: platform
+    asserts:
+      - equal:
+          path: metadata.labels.team
+          value: platform
+      - equal:
+          path: metadata.labels.org
+          value: acme
+
+  - it: prefers podLabels over global.commonLabels on the same key
+    template: deployment.yaml
+    set:
+      global.commonLabels:
+        team: everyone
+      podLabels:
+        team: pods
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels.team
+          value: pods
+
+  # A parent chart can set `global` without the keys this chart declares.
+  - it: renders when global has no commonLabels
+    set:
+      global: null
+      commonLabels:
+        team: platform
+    asserts:
+      - equal:
+          path: metadata.labels.team
+          value: platform
+
   # Selectors are immutable on a Deployment: a label that leaks into them
   # makes `helm upgrade` fail for every existing release.
   - it: keeps extra labels out of the Deployment selector
     template: deployment.yaml
     set:
+      global.commonLabels:
+        org: acme
       commonLabels:
         team: platform
       podLabels:
@@ -86,6 +162,8 @@ tests:
   - it: keeps extra labels out of the Service selector
     template: service.yaml
     set:
+      global.commonLabels:
+        org: acme
       commonLabels:
         team: platform
       podLabels:
