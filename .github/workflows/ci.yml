@@ -42,7 +42,7 @@ jobs:
         run: make vet
 
       - name: Run go lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
           args: --timeout 5m --modules-download-mode=vendor --build-tags integration
